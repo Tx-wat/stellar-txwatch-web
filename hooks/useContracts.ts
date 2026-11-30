@@ -5,6 +5,8 @@ import { WatchedContract } from '@/types'
 import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { checkContractExists } from '@/lib/stellar'
+import { useStorageAdapter } from '@/lib/useStorageAdapter'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
   isApiConfigured,
   fetchContractsFromApi,
@@ -28,6 +30,12 @@ function delay(ms: number): Promise<void> {
 export type ExistenceResult = boolean | 'unknown'
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error'
+
+export interface SyncState {
+  status: SyncStatus
+  /** Unix ms timestamp of the most recent successful sync. Null until first success. */
+  lastSyncedAt: number | null
+}
 
 export async function checkContractsExistence(
   contracts: WatchedContract[]
@@ -62,6 +70,7 @@ export function useContracts() {
   const [missingIds, setMissingIds] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
 
   const refresh = useCallback(() => {
     setContracts(getContracts())
@@ -76,8 +85,10 @@ export function useContracts() {
       for (const contract of remote) saveContract(contract)
       refresh()
       setSyncStatus('synced')
+      setLastSyncedAt(Date.now())
     } catch {
       setSyncStatus('error')
+      setLastSyncedAt(Date.now())
     }
   }, [refresh])
 
@@ -91,6 +102,22 @@ export function useContracts() {
   }, [refresh])
 
   function add(contract: WatchedContract) {
+  // Other tabs write to localStorage directly; the storage event only fires
+  // in tabs that did not perform the write, so this picks up cross-tab edits.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+
+    function handleStorageEvent(event: StorageEvent) {
+      if (event.key === STORAGE_KEYS.CONTRACTS) {
+        refresh()
+      }
+    }
+
+    window.addEventListener('storage', handleStorageEvent)
+    return () => window.removeEventListener('storage', handleStorageEvent)
+  }, [refresh])
+
+  async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)
     refresh()
     if (isApiConfigured()) {
@@ -98,6 +125,13 @@ export function useContracts() {
       void saveContractToApi(contract)
         .then(() => setSyncStatus('synced'))
         .catch(() => setSyncStatus('error'))
+      try {
+        await saveContractToApi(contract)
+        setSyncStatus('synced')
+        setLastSyncedAt(Date.now())
+      } catch {
+        setSyncStatus('error')
+      }
     }
   }
 
@@ -109,6 +143,13 @@ export function useContracts() {
       void deleteContractFromApi(id)
         .then(() => setSyncStatus('synced'))
         .catch(() => setSyncStatus('error'))
+      try {
+        await deleteContractFromApi(id)
+        setSyncStatus('synced')
+        setLastSyncedAt(Date.now())
+      } catch {
+        setSyncStatus('error')
+      }
     }
   }
 
@@ -128,6 +169,7 @@ export function useContracts() {
     missingIds,
     loading,
     syncStatus,
+    lastSyncedAt,
     add,
     remove,
     update,

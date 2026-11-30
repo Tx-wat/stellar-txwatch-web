@@ -21,7 +21,7 @@ function labelFor(asset: string): string {
 }
 
 export function formatAmount(
-  raw: string | number,
+  raw: string | number | null | undefined,
   asset: string = 'XLM',
   stroops = false,
   decimals?: number,
@@ -34,6 +34,16 @@ export function formatAmount(
   const baseUnitExponent = resolveDecimals(asset, decimals)
   const value = stroops ? num / 10 ** baseUnitExponent : num
   return `${value.toFixed(baseUnitExponent)} ${labelFor(asset)}`
+  // A missing amount renders as a dash, never as "NaN" (#647).
+  const num = raw == null ? NaN : typeof raw === 'string' ? parseFloat(raw) : raw;
+  if (!isFinite(num)) return `— ${asset}`;
+  const resolvedDecimals =
+    decimals !== undefined && isFinite(decimals) && decimals >= 0
+      ? Math.floor(decimals)
+      : ASSET_DECIMALS[asset.toUpperCase()] ?? DEFAULT_DECIMALS;
+  const value    = stroops ? num / 1e7 : num;
+  const label    = asset === 'native' ? 'XLM' : asset.toUpperCase();
+  return `${value.toFixed(resolvedDecimals)} ${label}`;
 }
 
 export function formatAmountValue(

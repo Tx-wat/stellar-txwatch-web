@@ -7,6 +7,7 @@ interface BulkActionBarProps {
   onToggleSelectAll: () => void
   onClearSelection: () => void
   onDeleteSelected: () => void
+  onExportSelected: () => void
 }
 
 export default function BulkActionBar({
@@ -67,6 +68,57 @@ export default function BulkActionBar({
           onConfirm={handleConfirm}
           onClose={() => setConfirming(false)}
         />
+      {selectedCount > 0 && (
+        <div className="flex items-center gap-2">
+          {confirming ? (
+            <>
+              <span className="text-zinc-400">
+                Delete {selectedCount} {selectedCount === 1 ? 'contract' : 'contracts'}?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteSelected()
+                  setConfirming(false)
+                }}
+                className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-500"
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-200 hover:border-zinc-600"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-200 hover:border-zinc-600"
+              >
+                Clear selection
+              </button>
+              <button
+                type="button"
+                onClick={onExportSelected}
+                className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-200 hover:border-zinc-600"
+              >
+                Export selected
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirming(true)}
+                className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-500"
+              >
+                Delete selected
+              </button>
+            </>
+          )}
+        </div>
       )}
     </>
   )

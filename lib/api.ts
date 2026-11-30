@@ -1,6 +1,10 @@
 import { HORIZON_URLS, SOROBAN_RPC_URLS, isValidUrl } from '@/lib/stellar'
 import { getApiKey } from '@/lib/storage'
 import type { Network, WatchedContract } from '@/types'
+import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
+import { env } from '@/lib/env'
+import { getApiKey } from '@/lib/storage'
+import type { Network } from '@/types'
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
 
@@ -27,14 +31,27 @@ export async function apiFetch<T>(
   if (!headers.has('content-type')) {
     headers.set('Content-Type', 'application/json')
   }
-  for (const [name, value] of Object.entries(getAuthHeaders())) {
-    headers.set(name, value)
+  const apiKey = getApiKey()
+  if (apiKey) {
+    headersRecord['Authorization'] = `Bearer ${apiKey}`
   }
 
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers,
   })
+  let res: Response
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers: headersRecord,
+    })
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error('Network offline — check your internet connection')
+    }
+    throw err
+  }
 
   if (!res.ok) {
     const text = await res.text()
@@ -287,6 +304,13 @@ export interface TestWebhookResult {
  * before going live. The fourth argument accepts either a timeout in
  * milliseconds or an AbortSignal supplied by the caller.
  */
+export interface TestWebhookResult {
+  status: number
+  ok: boolean
+  /** First 200 chars of the response body, for display purposes. */
+  bodyPreview: string
+}
+
 export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,
@@ -310,7 +334,6 @@ export async function sendTestWebhook(
       'TEST_HASH_0000000000000000000000000000000000000000000000000000000000000000',
     timestamp: Date.now(),
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
-    ...(signers && signers.length > 0 ? { signers } : {}),
   }
 
   // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
@@ -334,6 +357,14 @@ export async function sendTestWebhook(
       throw new Error(`Webhook returned ${res.status}`)
     }
     return { status: res.status, ok: res.ok }
+    let bodyPreview = ''
+    try {
+      const text = await res.text()
+      bodyPreview = text.slice(0, 200)
+    } catch {
+      bodyPreview = ''
+    }
+    return { status: res.status, ok: res.ok, bodyPreview }
   } catch (error) {
     const err = error as { name?: string }
     if (err?.name === 'AbortError') {

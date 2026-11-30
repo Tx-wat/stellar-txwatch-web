@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useRef, useState } from 'react'
+import React, { useRef, useState, useEffect } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AlertPayload, AlertRuleType, Network } from '@/types'
 import { explorerTxUrl, truncateId } from '@/lib/stellar'
@@ -9,6 +9,14 @@ import { formatDateTime as defaultFormatDateTime } from '@/lib/format'
 import { useTimezoneOptional } from './TimezoneProvider'
 import AlertRuleBadge from './AlertRuleBadge'
 import CopyButton from './CopyButton'
+import { useSortedLog } from '@/hooks/useSortedLog'
+
+/** Network values shown in the filter dropdown, plus the "all" sentinel. */
+const NETWORK_OPTIONS = ['all', 'mainnet', 'testnet', 'futurenet'] as const
+type NetworkFilter = (typeof NETWORK_OPTIONS)[number]
+
+/** URL query-param key used to persist the network filter across page loads. */
+const NETWORK_PARAM = 'network'
 
 interface WebhookLogProps {
   alerts: AlertPayload[]
@@ -66,19 +74,66 @@ export default function WebhookLog({
 }: WebhookLogProps) {
   const [selectedFilter, setSelectedFilter] = useState<AlertRuleType | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+
+  // ── Network filter ──────────────────────────────────────────────────────────
+  // Initialise from the URL query param so the filter survives page loads and
+  // can be shared via URL.  Falls back to 'all' when the param is absent or
+  // has an unrecognised value.
+  function readNetworkParam(): NetworkFilter {
+    if (typeof window === 'undefined') return 'all'
+    const param = new URLSearchParams(window.location.search).get(NETWORK_PARAM)
+    return (NETWORK_OPTIONS as readonly string[]).includes(param ?? '') ? (param as NetworkFilter) : 'all'
+  }
+
+  const [networkFilter, setNetworkFilter] = useState<NetworkFilter>(readNetworkParam)
+
+  // Persist network filter changes to the URL without triggering a navigation.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (networkFilter === 'all') {
+      url.searchParams.delete(NETWORK_PARAM)
+    } else {
+      url.searchParams.set(NETWORK_PARAM, networkFilter)
+    }
+    window.history.replaceState(null, '', url.toString())
+  }, [networkFilter])
 
   const tz = useTimezoneOptional()
   const formatDateTime = tz?.formatDateTime ?? defaultFormatDateTime
 
+  const hasDateFilter = Boolean(dateFrom || dateTo)
+
+  function clearDateFilter() {
+    setDateFrom('')
+    setDateTo('')
+  }
+
   // Filtering operates on the full alerts array; only rendering is virtualised.
   const filteredAlerts = alerts.filter((a: AlertPayload) => {
+    if (networkFilter !== 'all' && a.network !== networkFilter) return false
     if (selectedFilter && a.rule_triggered !== selectedFilter) return false
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase()
       if (!a.transaction_hash.toLowerCase().includes(q)) return false
     }
+    if (dateFrom) {
+      const fromTs = new Date(dateFrom).getTime()
+      if (a.timestamp < fromTs) return false
+    }
+    if (dateTo) {
+      // Include the entire "to" day by advancing to end-of-day
+      const toTs = new Date(dateTo).getTime() + 86_400_000 - 1
+      if (a.timestamp > toTs) return false
+    }
     return true
   })
+
+  // Sorting applies only to the standalone log; shared timelines keep their axis order (#651)
+  const { sortedEntries: sortedAlerts, sortField, sortDirection, setSortField, setSortDirection } =
+    useSortedLog(filteredAlerts, 'desc', 'timestamp')
 
   // When sharedTimestamps is provided, align rows to the shared timeline axis
   const timelineSlots: { timestamp: number; alert: AlertPayload | null }[] = sharedTimestamps
@@ -86,7 +141,18 @@ export default function WebhookLog({
         timestamp: ts,
         alert: filteredAlerts.find((a: AlertPayload) => a.timestamp === ts) ?? null,
       }))
-    : filteredAlerts.map((a: AlertPayload) => ({ timestamp: a.timestamp, alert: a }))
+    : sortedAlerts.map((a: AlertPayload) => ({ timestamp: a.timestamp, alert: a }))
+
+  // Options map to a field and direction: failed first is ascending by delivery status (#651)
+  const sortValue = sortField === 'delivery_status'
+    ? (sortDirection === 'asc' ? 'failed-first' : 'delivered-first')
+    : (sortDirection === 'desc' ? 'newest' : 'oldest')
+  const handleSortChange = (value: string) => {
+    if (value === 'newest') { setSortField('timestamp'); setSortDirection('desc') }
+    if (value === 'oldest') { setSortField('timestamp'); setSortDirection('asc') }
+    if (value === 'failed-first') { setSortField('delivery_status'); setSortDirection('asc') }
+    if (value === 'delivered-first') { setSortField('delivery_status'); setSortDirection('desc') }
+  }
 
   const internalRef = useRef<HTMLDivElement>(null)
   const parentRef = scrollContainerRef ?? internalRef
@@ -144,7 +210,20 @@ export default function WebhookLog({
       )}
 
       {/* Filter Controls */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 items-center">
+        {/* Network filter dropdown — persisted in URL query param */}
+        <select
+          aria-label="Filter by network"
+          value={networkFilter}
+          onChange={(e) => setNetworkFilter(e.target.value as NetworkFilter)}
+          className="px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="all">All Networks</option>
+          <option value="mainnet">Mainnet</option>
+          <option value="testnet">Testnet</option>
+          <option value="futurenet">Futurenet</option>
+        </select>
+
         <div className="flex-1 min-w-[200px]">
           <input
             type="text"
@@ -179,15 +258,33 @@ export default function WebhookLog({
         ))}
       </div>
 
-      {/* Search by transaction hash */}
-      <div className="flex justify-end mb-2">
+      {/* Date range filter */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs text-zinc-500 font-medium">Date range:</label>
         <input
-          type="text"
-          placeholder="Search transaction hash…"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="px-3 py-1.5 rounded-lg text-xs bg-zinc-950 border border-zinc-800 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 w-64"
+          type="date"
+          aria-label="Filter from date"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          className="px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
+        <span className="text-xs text-zinc-600">to</span>
+        <input
+          type="date"
+          aria-label="Filter to date"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+          className="px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        {hasDateFilter && (
+          <button
+            onClick={clearDateFilter}
+            aria-label="Clear date filter"
+            className="px-2 py-1 rounded-lg text-xs border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition-colors"
+          >
+            Clear dates
+          </button>
+        )}
       </div>
 
       {/* Export and Results */}
@@ -196,6 +293,17 @@ export default function WebhookLog({
           <span className="text-xs text-zinc-500">
             {filteredAlerts.length} of {alerts.length} alerts
           </span>
+          <select
+            aria-label="Sort log"
+            value={sortValue}
+            onChange={(e) => handleSortChange(e.target.value)}
+            className="text-xs bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-zinc-300"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="failed-first">Failed first</option>
+            <option value="delivered-first">Delivered first</option>
+          </select>
           {/* exportCSV receives the full filtered set, not the virtual window */}
           <button
             onClick={() => exportCSV(filteredAlerts)}
@@ -231,6 +339,36 @@ export default function WebhookLog({
             </thead>
             <tbody
               ref={parentRef as unknown as React.RefObject<HTMLTableSectionElement>}
+            No alerts match the selected filter{searchQuery ? ` for "${searchQuery}"` : ''}.
+          </p>
+        ) : (
+          /*
+           * We use a div-based grid layout instead of a native <table> so that
+           * react-virtual can absolutely position rows inside a single tall
+           * container without breaking table semantics.  The visual appearance
+           * is identical to the previous <table> implementation.
+           */
+          <div role="table" aria-label="Alert history" className="w-full text-sm min-w-[640px]">
+            {/* Header */}
+            <div
+              role="row"
+              className="grid sticky top-0 z-10 bg-zinc-900 border-b border-zinc-800 pb-3 mb-0"
+              style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px' }}
+            >
+              {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
+                <div
+                  key={h}
+                  role="columnheader"
+                  className="pr-4 text-xs font-medium text-zinc-500 uppercase tracking-wider"
+                >
+                  {h}
+                </div>
+              ))}
+            </div>
+
+            {/* Virtualised scrollable body */}
+            <div
+              ref={parentRef}
               onScroll={onScroll}
               role="rowgroup"
               style={{

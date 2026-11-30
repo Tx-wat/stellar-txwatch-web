@@ -14,7 +14,9 @@ import {
   checkContractExists,
 } from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
+import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
 import { useContracts } from '@/hooks/useContracts'
 import { useFreighterConnection } from '@/hooks/useFreighterConnection'
@@ -161,6 +163,7 @@ function parseCsvLine(line: string): string[] {
   cells.push(current)
   return cells.map((c) => c.trim())
 }
+type ImportSummary = CsvImportResult
 
 export default function NewContractPage() {
   const router = useRouter()
@@ -186,6 +189,7 @@ export default function NewContractPage() {
   const [testStatus, setTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle')
   const [testError, setTestError] = useState<string | null>(null)
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
+  const [testBodyPreview, setTestBodyPreview] = useState<string | null>(null)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [contractCheck, setContractCheck] = useState<'idle' | 'checking' | 'found' | 'not_found' | 'error'>('idle')
   const [draftRestored, setDraftRestored] = useState(false)
@@ -558,8 +562,9 @@ export default function NewContractPage() {
     setTestStatus('sending')
     setTestError(null)
     setTestStatusCode(null)
+    setTestBodyPreview(null)
     try {
-      const { status, ok } = await sendTestWebhook(
+      const { status, ok, bodyPreview } = await sendTestWebhook(
         trimmedWebhookUrl,
         trimmedContractId,
         network,
@@ -567,6 +572,7 @@ export default function NewContractPage() {
         signers.length > 0 ? signers : undefined
       )
       setTestStatusCode(status)
+      setTestBodyPreview(bodyPreview)
       if (ok) {
         setTestStatus('ok')
       } else {
@@ -662,6 +668,11 @@ export default function NewContractPage() {
       })
 
       setImportSummary({ imported, skipped, errors: rowErrors })
+      // Shared with the contracts list page so both entry points apply the
+      // same validation and duplicate detection (issue #559).
+      const result = importContractsFromCsv(text)
+      const { imported, skipped } = result
+      setImportSummary(result)
       setToast({
         message: `${imported} contract${imported === 1 ? '' : 's'} imported, ${skipped} skipped`,
         type: skipped > 0 ? 'error' : 'success',
@@ -880,6 +891,14 @@ export default function NewContractPage() {
           {errors.webhook_url && <p className="mt-1 text-xs text-red-400">{errors.webhook_url}</p>}
           {testStatus === 'error' && testError && <p className="mt-1 text-xs text-red-400">{testError}</p>}
           {testStatus === 'ok' && <p className="mt-1 text-xs text-emerald-400">Test payload delivered — {testStatusCode} received</p>}
+          {(testStatus === 'ok' || testStatus === 'error') && testBodyPreview && (
+            <div className="mt-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2">
+              <p className="text-xs text-zinc-500 mb-1">
+                Response {testStatusCode !== null && <span className="font-mono">({testStatusCode})</span>}
+              </p>
+              <pre className="text-xs text-zinc-400 whitespace-pre-wrap break-all font-mono">{testBodyPreview}</pre>
+            </div>
+          )}
         </div>
 
         {/* Fallback Webhook URL */}
