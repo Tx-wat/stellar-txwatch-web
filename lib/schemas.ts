@@ -9,6 +9,7 @@ export const AlertRuleTypeSchema = z.enum([
   'FunctionCalled',
   'AdminFunctionCalled',
   'TransactionFailed',
+  'HighFee',
   'SorobanInvocation',
   'InsufficientFunds',
   'SourceAccountMatch',
@@ -21,6 +22,7 @@ export const AlertRuleSchema = z.object({
   threshold_xlm: z.number().optional(),
   asset: z.string().optional(),
   threshold: z.number().optional(),
+  threshold_stroops: z.number().optional(),
   function_names: z.array(z.string()).optional(),
   function_name: z.string().optional(),
   // SourceAccountMatch
