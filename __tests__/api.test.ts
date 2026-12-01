@@ -89,6 +89,13 @@ describe('sendTestWebhook', () => {
     vi.restoreAllMocks()
   })
 
+  it('returns the status on success (200) and includes network parameter in payload', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      sendTestWebhook('https://example.com/webhook', 'CBCDEF12345', 'mainnet')
+    ).resolves.toEqual({ status: 200, ok: true })
   it('resolves with status/ok/bodyPreview on success (200) and includes network parameter in payload', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

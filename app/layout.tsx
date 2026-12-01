@@ -5,9 +5,9 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
-import StorageContext from '@/lib/StorageContext'
-import ToastProvider from '@/components/ToastProvider'
-import TimezoneProvider from '@/components/TimezoneProvider'
+import { StorageProvider } from '@/lib/StorageContext'
+import { ToastProvider } from '@/components/ToastProvider'
+import { TimezoneProvider } from '@/components/TimezoneProvider'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
 import NewContractShortcut from '@/components/NewContractShortcut'
@@ -34,6 +34,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <NewContractShortcut />
         <ToastProvider>
           <TimezoneProvider>
+            <StorageProvider>
+              <header className="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
             <StorageContext>
               <header className="no-print border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
                 <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
@@ -72,6 +74,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   {children}
                 </main>
 
+              <OnboardingTour />
+            </StorageProvider>
+          </TimezoneProvider>
+        </ToastProvider>
                 <OnboardingTour />
               </StorageContext>
             </TimezoneProvider>

@@ -12,6 +12,8 @@ import SyncIndicator from '@/components/SyncIndicator'
  * stale time that persisted after a reconnect (#677).
  */
 export default function HeaderSyncStatus() {
+  const { syncStatus } = useContracts()
+  const apiEnabled = !!process.env.NEXT_PUBLIC_API_URL
   const { apiEnabled, syncStatus, lastSyncedAt } = useContracts()
 
   if (!apiEnabled) return null

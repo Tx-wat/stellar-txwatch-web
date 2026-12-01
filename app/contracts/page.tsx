@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
+import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
 import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
@@ -164,9 +165,7 @@ export default function ContractsPage() {
   }
 
   const handleDeleteSelected = () => {
-    for (const id of list.selectedIds) {
-      deleteContract(id)
-    }
+    deleteContracts(list.selectedIds)
     list.clearSelection()
     setAllContracts(getContracts())
   }
@@ -238,6 +237,7 @@ export default function ContractsPage() {
           contract={contract}
           lastAlertTime={lastAlertTimes[contract.contract_id]}
           highlight={highlightedId === contract.id}
+          searchQuery={list.search}
         />
         <input
           type="checkbox"
@@ -372,6 +372,8 @@ export default function ContractsPage() {
         />
       ) : !hasFilteredContracts ? (
         <EmptyState
+          title={list.search.trim() ? 'No contracts match your search' : 'No contracts found'}
+          description="No contracts match the active search or network filter. Try clearing the search or selecting a different network."
           title={search.trim() ? 'No contracts match your search' : 'No contracts found'}
           description={
             search.trim()
