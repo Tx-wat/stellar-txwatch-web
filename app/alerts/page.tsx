@@ -3,13 +3,46 @@
 import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
-import { getAlerts, getContracts, getContracts as getAllContracts, onAlertsChange } from '@/lib/storage'
-import { WatchedContract, AlertPayload } from '@/types'
-import { formatDate, formatAmount } from '@/lib/format'
-import { truncateId, explorerTxUrl } from '@/lib/stellar'
-import { Network } from '@/types'
+import { onAlertsChange } from '@/lib/storage'
+import { WatchedContract, AlertPayload, Network } from '@/types'
+import { formatDate } from '@/lib/format'
+import { formatAmountValue } from '@/lib/formatAmount'
+import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+
+/** Exports the provided alerts as a CSV file download. */
+function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<string, WatchedContract>) {
+  const rows = [
+    ['Time', 'Contract', 'Network', 'Rule', 'Rule Name', 'Tx Hash', 'Function', 'Amount', 'Delivery Status', 'Retry Count', 'Last Attempt', 'Latency'],
+    ...alerts.map((a) => [
+      new Date(a.timestamp).toLocaleString(),
+      contractMap[a.contract_id]?.label || a.contract_id,
+      a.network,
+      a.rule_triggered,
+      a.rule_name ?? '',
+      a.transaction_hash,
+      a.function_name ?? 'N/A',
+      a.amount !== undefined ? `${a.amount} XLM` : 'N/A',
+      a.delivery_status ?? 'unknown',
+      a.delivery_retry_count !== undefined ? String(a.delivery_retry_count) : 'N/A',
+      a.delivery_last_attempt ? new Date(a.delivery_last_attempt).toLocaleString() : 'N/A',
+      a.delivery_ms !== undefined
+        ? a.delivery_ms < 1000
+          ? `${a.delivery_ms} ms`
+          : `${(a.delivery_ms / 1000).toFixed(2)} s`
+        : 'N/A',
+    ]),
+  ]
+  const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
+  const blob = new Blob([csv], { type: 'text/csv' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `alert-history-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 100)
+}
 
 export default function GlobalAlertsPage() {
   const { contracts } = useContracts()
@@ -37,9 +70,9 @@ export default function GlobalAlertsPage() {
 
   const contractMap = useMemo(() => {
     const map: Record<string, WatchedContract> = {}
-    getAllContracts().forEach(c => { map[c.id] = c })
+    contracts.forEach((c: WatchedContract) => { map[c.id] = c })
     return map
-  }, [])
+  }, [contracts])
 
   const filteredAlerts = useMemo(() => {
     let filtered = [...allAlerts]
@@ -68,12 +101,12 @@ export default function GlobalAlertsPage() {
 
   const networks = useMemo(() => {
     const nets = new Set(allAlerts.map(a => a.network as Network))
-    return ['all', ...nets] as const
+    return ['all', ...Array.from(nets)] as const
   }, [allAlerts])
 
   const contractOptions = useMemo(() => {
     const contractsWithAlerts = new Set(allAlerts.map(a => a.contract_id))
-    return ['all', ...contractsWithAlerts]
+    return ['all', ...Array.from(contractsWithAlerts)]
   }, [allAlerts])
 
   if (!mounted) return null
@@ -85,6 +118,18 @@ export default function GlobalAlertsPage() {
           <h1 className="text-2xl font-bold text-zinc-100">Global Alert Feed</h1>
           <p className="text-sm text-zinc-500 mt-1">View alerts across all registered contracts</p>
         </div>
+        {filteredAlerts.length > 0 && (
+          <button
+            onClick={() => exportAlertHistoryCSV(filteredAlerts, contractMap)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+            title="Export filtered alerts as CSV"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Export CSV
+          </button>
+        )}
       </div>
 
       {/* Filters */}
@@ -202,14 +247,14 @@ export default function GlobalAlertsPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                   <div className="flex items-center gap-3 flex-1 min-w-0">
                     <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-zinc-800 flex items-center justify-center">
-                      <NetworkBadge network={network} size="sm" />
+                      <NetworkBadge network={network} />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-medium text-zinc-100 truncate">
                           {contract?.label || truncateId(alert.contract_id, 12)}
                         </p>
-                        <NetworkBadge network={network} size="xs" />
+                        <NetworkBadge network={network} />
                       </div>
                       <p className="text-xs text-zinc-500 truncate font-mono">
                         {alert.transaction_hash}
@@ -221,7 +266,7 @@ export default function GlobalAlertsPage() {
                       <p className="text-sm font-mono text-zinc-300">{alert.rule_triggered}</p>
                       {alert.amount !== undefined && (
                         <p className="text-xs text-indigo-400">
-                          {formatAmount(alert.amount)} XLM
+                          {formatAmountValue(alert.amount)} XLM
                         </p>
                       )}
                     </div>
@@ -252,5 +297,4 @@ function loadAllAlerts(): AlertPayload[] {
     return []
   }
 }
-
-import { AlertPayload } from '@/types'
+}

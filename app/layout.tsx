@@ -5,11 +5,12 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
-import StorageContext from '@/lib/StorageContext'
-import ToastProvider from '@/components/ToastProvider'
-import TimezoneProvider from '@/components/TimezoneProvider'
+import { StorageProvider } from '@/lib/StorageContext'
+import { ToastProvider } from '@/components/ToastProvider'
+import { TimezoneProvider } from '@/components/TimezoneProvider'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import NewContractShortcut from '@/components/NewContractShortcut'
 
 export const metadata: Metadata = {
   title: {
@@ -21,13 +22,22 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
+    /*
+     * Start with class="dark" so the initial SSR paint matches the app's
+     * default dark theme.  ThemeProvider's useEffect will immediately
+     * reconcile this with the user's stored preference or OS setting on the
+     * client without a visible flash.
+     */
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-zinc-950 text-zinc-100">
+      <body className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-200">
         <WebVitals />
+        <NewContractShortcut />
         <ToastProvider>
           <TimezoneProvider>
-            <StorageContext>
+            <StorageProvider>
               <header className="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
+            <StorageContext>
+              <header className="no-print border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
                 <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
                   <Link href="/" className="flex items-center gap-2 font-bold text-lg tracking-tight">
                     <span className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white text-xs font-black">
@@ -36,37 +46,43 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <span className="text-zinc-100">TxWatch</span>
                   </Link>
 
-                  <nav className="hidden sm:flex items-center gap-6 text-sm text-zinc-400">
-                    <Link href="/dashboard" className="hover:text-zinc-100 transition-colors">Dashboard</Link>
-                    <Link href="/contracts" className="hover:text-zinc-100 transition-colors">Contracts</Link>
-                    <Link href="/settings" className="hover:text-zinc-100 transition-colors">Settings</Link>
-                    <a
-                      href="https://github.com/Tx-wat"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:text-zinc-100 transition-colors"
-                    >
-                      GitHub
-                    </a>
-                  </nav>
+                    <nav className="hidden sm:flex items-center gap-6 text-sm text-zinc-600 dark:text-zinc-400">
+                      <Link href="/dashboard" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Dashboard</Link>
+                      <Link href="/contracts" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Contracts</Link>
+                      <Link href="/settings" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Settings</Link>
+                      <a
+                        href="https://github.com/Tx-wat"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+                      >
+                        GitHub
+                      </a>
+                    </nav>
 
-                  <div className="flex items-center gap-3">
-                    <HeaderSyncStatus />
-                    <WalletStatusBadge />
-                    <FreighterConnect />
+                    <div className="flex items-center gap-3">
+                      <ThemeToggle />
+                      <HeaderSyncStatus />
+                      <WalletStatusBadge />
+                      <FreighterConnect />
+                    </div>
+                    <MobileNav />
                   </div>
-                  <MobileNav />
-                </div>
-              </header>
+                </header>
 
-              <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-                {children}
-              </main>
+                <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+                  {children}
+                </main>
 
               <OnboardingTour />
-            </StorageContext>
+            </StorageProvider>
           </TimezoneProvider>
         </ToastProvider>
+                <OnboardingTour />
+              </StorageContext>
+            </TimezoneProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   )

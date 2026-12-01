@@ -3,7 +3,8 @@
  * ContractCard.test.tsx
  *
  * Component tests covering label/ID rendering, network badge, detail
- * link, webhook warning, highlight pulse, and last-alert states.
+ * link, webhook warning, highlight pulse, last-alert states, and
+ * the 7-day activity sparkline (#615).
  */
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
@@ -46,6 +47,13 @@ vi.mock('next/link', () => ({
   ),
 }))
 
+// Mock storage so sparkline has deterministic data
+vi.mock('@/lib/storage', () => ({
+  getDailyAlertCounts: vi.fn(() =>
+    Array.from({ length: 7 }, (_, i) => ({ date: `2024-01-0${i + 1}`, count: i * 2 }))
+  ),
+}))
+
 const CONTRACT_ID = 'C234567ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGH'
 
 const baseContract: WatchedContract = {
@@ -66,6 +74,25 @@ describe('ContractCard', () => {
     expect(
       screen.getByText(`${CONTRACT_ID.slice(0, 8)}...${CONTRACT_ID.slice(-8)}`)
     ).toBeInTheDocument()
+  })
+
+  it('highlights matching label and contract ID substrings (#581)', () => {
+    const { container } = render(
+      <ContractCard contract={baseContract} searchQuery="vault" />
+    )
+    expect(Array.from(container.querySelectorAll('mark')).map((el) => el.textContent)).toContain(
+      'Vault'
+    )
+
+    const idMarks = render(
+      <ContractCard contract={baseContract} searchQuery="234567" />
+    ).container.querySelectorAll('mark')
+    expect(Array.from(idMarks).map((el) => el.textContent)).toContain('234567')
+  })
+
+  it('does not add highlights without a search query', () => {
+    const { container } = render(<ContractCard contract={baseContract} />)
+    expect(container.querySelector('mark')).toBeNull()
   })
 
   it('renders the network badge', () => {
@@ -140,6 +167,17 @@ describe('ContractCard', () => {
 
     fireEvent.click(compareBtn)
     expect(mockPush).toHaveBeenCalledWith('/contracts/compare?a=contract-1')
+  })
+
+  it('shows a Disabled badge and "rules paused" text when the contract is disabled', () => {
+    render(<ContractCard contract={{ ...baseContract, enabled: false }} />)
+    expect(screen.getByText('Disabled')).toBeInTheDocument()
+    expect(screen.getByText(/paused/)).toBeInTheDocument()
+  })
+
+  it('does not show the Disabled badge when the contract is enabled', () => {
+    render(<ContractCard contract={{ ...baseContract, enabled: true }} />)
+    expect(screen.queryByText('Disabled')).toBeNull()
   })
 })
 
