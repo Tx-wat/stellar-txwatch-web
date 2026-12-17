@@ -88,6 +88,7 @@ export default function ContractsPage() {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
+  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)

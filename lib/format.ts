@@ -44,6 +44,9 @@ export function formatRelativeTime(timestamp: number, now: number = Date.now()):
 export function formatRuleSummary(rule: AlertRule): string {
   switch (rule.type) {
     case 'LargeTransfer':
+      return `>= ${rule.threshold_xlm} XLM`
+    case 'HighFee':
+      return `> ${rule.threshold_stroops} stroops`
       return rule.asset
         ? `>= ${rule.threshold} (${truncateId(rule.asset)})`
         : `>= ${rule.threshold_xlm} XLM`

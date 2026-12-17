@@ -27,6 +27,7 @@ export interface AppSettings {
  * Types must stay in sync with the Rust `AlertRule` struct in stellar-txwatch-core.
  */
 export interface AlertRule {
+  /** Rule type - one of: LargeTransfer, AdminFunctionCalled, AnyTransaction, FunctionCalled, TransactionFailed, HighFee */
   /** Rule type - one of: AnyTransaction, LargeTransfer, FunctionCalled, AdminFunctionCalled,
    *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow */
   type: AlertRuleType
@@ -35,6 +36,8 @@ export interface AlertRule {
   threshold_xlm?: number
   asset?: string
   threshold?: number
+  /** HighFee: alert when a transaction's fee exceeds this many stroops (1 XLM = 10,000,000 stroops) */
+  threshold_stroops?: number
   function_names?: string[]
   /** Single function name to monitor; rule triggers when this function is called */
   function_name?: string
