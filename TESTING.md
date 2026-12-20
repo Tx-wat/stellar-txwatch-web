@@ -52,13 +52,14 @@ Two consequences:
 ## Where to add new tests
 
 Tests are **never** co-located next to the source file. They always live in a `__tests__/` directory:
-`lib/__tests__/` for the code in `lib/`, and the repo-root `__tests__/` for components and pages.
+`lib/__tests__/` for the code in `lib/`, and the repo-root `__tests__/` for components, pages and hooks.
 
 | Code under test | Test location | File naming |
 |---|---|---|
 | `lib/storage.ts` | `lib/__tests__/` | `lib/__tests__/storage.test.ts` |
 | `lib/format.ts` | `lib/__tests__/` | `lib/__tests__/format.test.ts` |
 | `components/ContractCard.tsx` | `__tests__/` (repo root) | `__tests__/ContractCard.test.tsx` |
+| `hooks/useRecentlyViewed.ts` | `__tests__/` (repo root) | `__tests__/useRecentlyViewed.test.ts` |
 | `app/contracts/page.tsx` | `__tests__/` (repo root) | `__tests__/ContractsPage.test.ts` |
 
 Rules of thumb:
