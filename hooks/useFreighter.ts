@@ -12,8 +12,7 @@ import {
   getPublicKey,
   getNetworkDetails,
 } from '@stellar/freighter-api'
-
-export type KnownNetwork = 'PUBLIC' | 'TESTNET' | 'FUTURENET' | 'custom'
+import type { FreighterState, KnownNetwork } from '@/types/wallet'
 
 export function getNetworkFromPassphrase(passphrase: string): KnownNetwork {
   switch (passphrase) {
@@ -26,13 +25,6 @@ export function getNetworkFromPassphrase(passphrase: string): KnownNetwork {
     default:
       return 'custom'
   }
-}
-
-export interface FreighterState {
-  publicKey: string | null
-  network: string | null
-  loading: boolean
-  error: string | null
 }
 
 function injectedWallet() {

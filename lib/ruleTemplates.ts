@@ -1,6 +1,7 @@
 import { AlertRule, RuleTemplate } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { RuleTemplateSchema } from '@/lib/schemas'
+import { decodeSnapshot, encodeSnapshot } from '@/lib/serialization'
 
 /**
  * Persistence and change notification for reusable RuleBuilder templates.
@@ -43,26 +44,15 @@ export function getRuleTemplates(): RuleTemplate[] {
   const storage = getStorage()
   if (!storage) return []
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(storage.getItem(TEMPLATES_KEY) ?? '[]')
-  } catch {
-    return []
-  }
-  if (!Array.isArray(parsed)) return []
-
-  const templates: RuleTemplate[] = []
-  for (const entry of parsed) {
-    const result = RuleTemplateSchema.safeParse(entry)
-    if (result.success) templates.push(result.data)
-  }
-  return templates
+  const decoded = decodeSnapshot(storage.getItem(TEMPLATES_KEY), RuleTemplateSchema.array())
+  if (!decoded.ok) return []
+  return decoded.data
 }
 
 function writeTemplates(templates: RuleTemplate[]): void {
   const storage = getStorage()
   if (!storage) return
-  storage.setItem(TEMPLATES_KEY, JSON.stringify(templates))
+  storage.setItem(TEMPLATES_KEY, encodeSnapshot(templates, RuleTemplateSchema.array()))
   notify()
 }
 

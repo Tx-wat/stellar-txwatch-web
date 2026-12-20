@@ -250,6 +250,86 @@ global.fetch = vi.fn().mockResolvedValue({
 })
 ```
 
+## Failure diagnostics for storage-driven tests
+
+Storage-driven suites (ingestion, identity assignment, migration, list state) fail with opaque
+assertion mismatches: the expected and actual values differ, but the log does not say *which*
+seeded key or entry diverged. The shared helper in `lib/__tests__/helpers/storageDump.ts` fixes
+that by dumping a bounded summary of the seeded keys **only when an assertion fails**.
+
+### Usage
+
+Register the keys you seed, then wrap the assertion in `withStorageDump`. The helper runs the
+assertion and, if it throws, prints the dump before re-throwing the original error:
+
+```ts
+import { describe, it, expect, beforeEach } from 'vitest'
+import { withStorageDump } from './helpers/storageDump'
+
+describe('ingestion', () => {
+  beforeEach(() => {
+    localStorageMock.clear()
+    // seed the keys this test depends on
+    localStorage.setItem('txwatch:contracts', JSON.stringify(contracts))
+    localStorage.setItem('txwatch:events', JSON.stringify(events))
+  })
+
+  it('assigns identities to ingested events', async () => {
+    await withStorageDump(
+      ['txwatch:contracts', 'txwatch:events'],
+      async () => {
+        await ingestEvents(events)
+        expect(readIdentities()).toEqual(expectedIdentities)
+      },
+    )
+  })
+})
+```
+
+`withStorageDump(keys, fn)` accepts either a sync or an async callback and returns whatever `fn`
+returns, so it can wrap a single `expect(...)` or a whole arrange/act/assert block.
+
+### What the dump contains
+
+For each listed key the helper emits one block:
+
+- the key name and whether it is present (missing keys are reported, not skipped);
+- the raw byte length and the parsed shape (`array` / `object` / scalar);
+- for arrays: the item count and the first few entry ids;
+- for objects: the top-level key count and the first few keys;
+- the **first divergent entry ids** — the ids present in the stored value but not in the expected
+  value (or vice versa) when an `expected` value is passed as the optional third argument:
+
+```ts
+await withStorageDump(['txwatch:events'], () => {
+  expect(readEvents()).toEqual(expectedEvents)
+}, expectedEvents)
+```
+
+### Bounding
+
+Dumps are deliberately small so they do not bloat CI logs:
+
+- at most `MAX_DUMP_KEYS` keys (default 8) are dumped per failure;
+- each key's raw value is truncated to `MAX_VALUE_CHARS` characters (default 500);
+- array/object previews list at most `MAX_PREVIEW_ITEMS` entries (default 5);
+- divergent id lists are capped at `MAX_DIVERGENT_IDS` (default 10) and end with `… (+N more)`.
+
+### No output on passing runs
+
+The helper only writes to the console from its `catch` path, so a passing test emits **nothing**.
+This is asserted by the meta-test in `lib/__tests__/storageDump.test.ts`, which spies on
+`console.error` / `console.log` and checks that a passing `withStorageDump` call produces zero
+calls. Do not add unconditional logging to the helper or to shared fixtures — if you need to
+inspect state while developing, use `withStorageDump` and let the assertion fail.
+
+### Wiring into a new suite
+
+1. Seed the keys your test reads in `beforeEach` (see [Mocking localStorage](#mocking-localstorage)).
+2. Pass the list of seeded keys to `withStorageDump` around the assertion that can fail.
+3. Pass the expected value as the optional third argument when you want divergent entry ids.
+4. Keep the key list to the keys the test actually depends on — unrelated keys add noise.
+
 ## CI
 
 The current workflow (`.github/workflows/`) runs lint, type-check and build. Running `npm test` on

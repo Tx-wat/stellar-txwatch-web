@@ -29,6 +29,8 @@ export const STORAGE_KEYS = {
   ONBOARDING_COMPLETED: 'txwatch_onboarding_completed',
   /** localStorage — recently viewed contract ids (up to 5, newest first) */
   RECENTLY_VIEWED: 'txwatch_recently_viewed',
+  /** localStorage — cross-device sync conflict resolution policy preference */
+  SYNC_CONFLICT_POLICY: 'txwatch_sync_conflict_policy',
 } as const
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]

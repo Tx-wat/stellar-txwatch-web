@@ -1,53 +1,15 @@
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import {
+  SNAPSHOT_VERSION,
+  decodeSnapshot,
+  encodeSnapshot,
+  normalizeContractExport,
+  validateContractExports,
+  type ContractExportSnapshot,
+  type StoredContractExport,
+} from '@/lib/serialization'
 
-/** The snapshot file format version. Increment when the schema changes. */
-const SNAPSHOT_VERSION = 1 as const
-
-/**
- * Contracts are exported with their persisted shape. Legacy exports may use
- * `address` instead of `contract_id`, so both are allowed here.
- */
-export interface StoredContractExport {
-  id: string
-  label: string
-  network: string
-  address?: string
-  contract_id?: string
-  rules?: unknown[]
-  webhook_url?: string
-  webhook_secret?: string
-  created_at?: number
-  updated_at?: number
-  notes?: string
-  [key: string]: unknown
-}
-
-export interface ContractExportSnapshot {
-  version: typeof SNAPSHOT_VERSION
-  exportedAt: string
-  count: number
-  contracts: StoredContractExport[]
-}
-
-const MAX_NOTES_LENGTH = 1000
-
-function normalizeNotes(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  return trimmed.slice(0, MAX_NOTES_LENGTH)
-}
-
-function normalizeContract(contract: StoredContractExport): StoredContractExport {
-  const normalized: StoredContractExport = { ...contract }
-  const notes = normalizeNotes(contract.notes)
-  if (notes === undefined) {
-    delete normalized.notes
-  } else {
-    normalized.notes = notes
-  }
-  return normalized
-}
+export type { ContractExportSnapshot, StoredContractExport }
 
 function readContractsFromStorage(storageKey: string): StoredContractExport[] {
   try {
@@ -63,7 +25,7 @@ function readContractsFromStorage(storageKey: string): StoredContractExport[] {
 export function buildContractSnapshot(
   storageKey: string = STORAGE_KEYS.CONTRACTS,
 ): ContractExportSnapshot {
-  const contracts = readContractsFromStorage(storageKey).map(normalizeContract)
+  const contracts = readContractsFromStorage(storageKey).map(normalizeContractExport)
   return {
     version: SNAPSHOT_VERSION,
     exportedAt: new Date().toISOString(),
@@ -73,7 +35,7 @@ export function buildContractSnapshot(
 }
 
 export function exportContractsAsJson(storageKey?: string): string {
-  return JSON.stringify(buildContractSnapshot(storageKey), null, 2)
+  return encodeSnapshot(buildContractSnapshot(storageKey))
 }
 
 export function exportContractsAsBlob(storageKey?: string): Blob {
@@ -88,7 +50,7 @@ export function buildSelectedContractSnapshot(
   const wanted = new Set(ids)
   const contracts = readContractsFromStorage(storageKey)
     .filter((contract) => wanted.has(contract.id))
-    .map(normalizeContract)
+    .map(normalizeContractExport)
   return {
     version: SNAPSHOT_VERSION,
     exportedAt: new Date().toISOString(),
@@ -98,7 +60,7 @@ export function buildSelectedContractSnapshot(
 }
 
 export function exportSelectedContractsAsBlob(ids: string[], storageKey?: string): Blob {
-  const json = JSON.stringify(buildSelectedContractSnapshot(ids, storageKey), null, 2)
+  const json = encodeSnapshot(buildSelectedContractSnapshot(ids, storageKey))
   return new Blob([json], { type: 'application/json' })
 }
 
@@ -107,29 +69,7 @@ export function exportSelectedContractsAsBlob(ids: string[], storageKey?: string
  * `exportContractsAsJson`. Throws a descriptive error on invalid input.
  */
 export function parseContractSnapshot(json: string): ContractExportSnapshot {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(json)
-  } catch {
-    throw new Error('Invalid JSON: cannot parse contract snapshot')
-  }
-
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    (parsed as ContractExportSnapshot).version !== SNAPSHOT_VERSION ||
-    !Array.isArray((parsed as ContractExportSnapshot).contracts)
-  ) {
-    throw new Error(
-      'Invalid snapshot format: expected { version: 1, contracts: [...] }',
-    )
-  }
-
-  const snapshot = parsed as ContractExportSnapshot
-  return {
-    ...snapshot,
-    contracts: snapshot.contracts.map(normalizeContract),
-  }
+  return decodeSnapshot(json)
 }
 
 /**
@@ -137,32 +77,7 @@ export function parseContractSnapshot(json: string): ContractExportSnapshot {
  * Returns an array of error strings (empty = valid).
  */
 export function validateSnapshotContracts(snapshot: ContractExportSnapshot): string[] {
-  const errors: string[] = []
-  const requiredKeys: (keyof StoredContractExport)[] = [
-    'id',
-    'label',
-    'contract_id',
-    'network',
-    'rules',
-    'webhook_url',
-  ]
-  const validNetworks = ['mainnet', 'testnet', 'futurenet']
-
-  snapshot.contracts.forEach((contract, index) => {
-    for (const key of requiredKeys) {
-      if (contract[key] === undefined || contract[key] === null) {
-        errors.push(`Contract at index ${index} is missing required field: "${key}"`)
-      }
-    }
-    if (
-      contract.network !== undefined &&
-      !validNetworks.includes(contract.network)
-    ) {
-      errors.push(`Contract at index ${index} has unknown network: "${contract.network}"`)
-    }
-  })
-
-  return errors
+  return validateContractExports(snapshot.contracts)
 }
 
 /**

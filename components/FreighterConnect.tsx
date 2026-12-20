@@ -8,6 +8,7 @@ import {
   classifyFreighterError,
   useFreighterStatus,
 } from '@/hooks/useFreighterStatus'
+import type { FreighterErrorState } from '@/types/wallet'
 
 const KNOWN_PASSPHRASES: string[] = [Networks.PUBLIC, Networks.TESTNET, Networks.FUTURENET]
 
@@ -29,8 +30,6 @@ import {
   getPublicKey,
 } from '@stellar/freighter-api'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
-
-type FreighterErrorState = 'not-installed' | 'not-allowed' | 'locked' | 'unknown' | null
 
 interface FreighterConnectProps {
   className?: string

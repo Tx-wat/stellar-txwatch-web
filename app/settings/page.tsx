@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/lib/storage'
+import { getConflictPolicy, setConflictPolicy, CONFLICT_POLICIES, ConflictPolicy } from '@/lib/sync'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
@@ -52,6 +52,7 @@ export default function SettingsPage() {
   const testAbortRef = useRef<AbortController | null>(null)
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
+  const [conflictPolicy, setConflictPolicyState] = useState<ConflictPolicy>('last-updated-wins')
 
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
@@ -64,6 +65,7 @@ export default function SettingsPage() {
     }
     const settings = getSettings()
     setExplorerState(settings.explorer)
+    setConflictPolicyState(getConflictPolicy())
     setMounted(true)
   }, [])
 
@@ -134,6 +136,12 @@ export default function SettingsPage() {
     setExplorerState(id)
     saveSettings({ explorer: id })
     setToast({ message: 'Explorer preference saved', type: 'success' })
+  }
+
+  function handleSaveConflictPolicy(policy: ConflictPolicy) {
+    setConflictPolicyState(policy)
+    setConflictPolicy(policy)
+    setToast({ message: 'Sync conflict policy saved', type: 'success' })
   }
 
   if (!mounted) return null
@@ -274,6 +282,35 @@ export default function SettingsPage() {
               >
                 <p className="text-sm font-medium">{e.name}</p>
                 <p className="text-xs text-zinc-500 mt-0.5">{e.description}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Sync Conflict Resolution card */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Sync Conflict Resolution</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Choose how local and remote contract changes are reconciled when cross-device sync runs.
+              This preference is stored locally and only affects future sync merges.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {CONFLICT_POLICIES.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => handleSaveConflictPolicy(p.id)}
+                className={`w-full text-left rounded-lg border px-4 py-3 transition-colors ${
+                  conflictPolicy === p.id
+                    ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                    : 'border-zinc-700 hover:border-zinc-500 text-zinc-300'
+                }`}
+              >
+                <p className="text-sm font-medium">{p.name}</p>
+                <p className="text-xs text-zinc-500 mt-0.5">{p.description}</p>
+                <p className="text-xs text-zinc-500 mt-1">{p.tradeoff}</p>
               </button>
             ))}
           </div>
