@@ -5,33 +5,52 @@ import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
 import { onAlertsChange } from '@/lib/storage'
 import { WatchedContract, AlertPayload, Network } from '@/types'
-import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
 import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { useTranslation } from '@/lib/i18n/LocaleProvider'
+import type { Translator } from '@/lib/i18n'
 
 /** Exports the provided alerts as a CSV file download. */
-function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<string, WatchedContract>) {
+function exportAlertHistoryCSV(
+  alerts: AlertPayload[],
+  contractMap: Record<string, WatchedContract>,
+  { t, formatDateTime }: Pick<Translator, 't' | 'formatDateTime'>
+) {
+  const notAvailable = t('alerts.csv.notAvailable')
   const rows = [
-    ['Time', 'Contract', 'Network', 'Rule', 'Rule Name', 'Tx Hash', 'Function', 'Amount', 'Delivery Status', 'Retry Count', 'Last Attempt', 'Latency'],
+    [
+      t('alerts.csv.header.time'),
+      t('alerts.csv.header.contract'),
+      t('alerts.csv.header.network'),
+      t('alerts.csv.header.rule'),
+      t('alerts.csv.header.ruleName'),
+      t('alerts.csv.header.txHash'),
+      t('alerts.csv.header.function'),
+      t('alerts.csv.header.amount'),
+      t('alerts.csv.header.deliveryStatus'),
+      t('alerts.csv.header.retryCount'),
+      t('alerts.csv.header.lastAttempt'),
+      t('alerts.csv.header.latency'),
+    ],
     ...alerts.map((a) => [
-      new Date(a.timestamp).toLocaleString(),
+      formatDateTime(a.timestamp),
       contractMap[a.contract_id]?.label || a.contract_id,
       a.network,
       a.rule_triggered,
       a.rule_name ?? '',
       a.transaction_hash,
-      a.function_name ?? 'N/A',
-      a.amount !== undefined ? `${a.amount} XLM` : 'N/A',
-      a.delivery_status ?? 'unknown',
-      a.delivery_retry_count !== undefined ? String(a.delivery_retry_count) : 'N/A',
-      a.delivery_last_attempt ? new Date(a.delivery_last_attempt).toLocaleString() : 'N/A',
+      a.function_name ?? notAvailable,
+      a.amount !== undefined ? t('alerts.amount.xlm', { amount: a.amount }) : notAvailable,
+      a.delivery_status ?? t('alerts.csv.unknownStatus'),
+      a.delivery_retry_count !== undefined ? String(a.delivery_retry_count) : notAvailable,
+      a.delivery_last_attempt ? formatDateTime(a.delivery_last_attempt) : notAvailable,
       a.delivery_ms !== undefined
         ? a.delivery_ms < 1000
-          ? `${a.delivery_ms} ms`
-          : `${(a.delivery_ms / 1000).toFixed(2)} s`
-        : 'N/A',
+          ? t('alerts.csv.latency.ms', { value: a.delivery_ms })
+          : t('alerts.csv.latency.seconds', { value: (a.delivery_ms / 1000).toFixed(2) })
+        : notAvailable,
     ]),
   ]
   const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -45,6 +64,7 @@ function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<strin
 }
 
 export default function GlobalAlertsPage() {
+  const { t, formatDate, formatTime, formatDateTime } = useTranslation()
   const { contracts } = useContracts()
   const [allAlerts, setAllAlerts] = useState<AlertPayload[]>([])
   const [mounted, setMounted] = useState(false)
@@ -115,19 +135,19 @@ export default function GlobalAlertsPage() {
     <div className="space-y-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Global Alert Feed</h1>
-          <p className="text-sm text-zinc-500 mt-1">View alerts across all registered contracts</p>
+          <h1 className="text-2xl font-bold text-zinc-100">{t('alerts.title')}</h1>
+          <p className="text-sm text-zinc-500 mt-1">{t('alerts.subtitle')}</p>
         </div>
         {filteredAlerts.length > 0 && (
           <button
-            onClick={() => exportAlertHistoryCSV(filteredAlerts, contractMap)}
+            onClick={() => exportAlertHistoryCSV(filteredAlerts, contractMap, { t, formatDateTime })}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
-            title="Export filtered alerts as CSV"
+            title={t('alerts.export.title')}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
             </svg>
-            Export CSV
+            {t('alerts.export.button')}
           </button>
         )}
       </div>
@@ -137,11 +157,11 @@ export default function GlobalAlertsPage() {
         {/* Search by transaction hash */}
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="relative flex-1">
-            <label htmlFor="hash-search" className="sr-only">Search by transaction hash</label>
+            <label htmlFor="hash-search" className="sr-only">{t('alerts.search.label')}</label>
             <input
               id="hash-search"
               type="text"
-              placeholder="Search by transaction hash..."
+              placeholder={t('alerts.search.placeholder')}
               value={searchHash}
               onChange={(e) => setSearchHash(e.target.value)}
               className="w-full px-4 py-2.5 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
@@ -150,7 +170,7 @@ export default function GlobalAlertsPage() {
 
           {/* Network filter */}
           <div className="flex items-center gap-2">
-            <label htmlFor="network-filter" className="text-sm text-zinc-400">Network:</label>
+            <label htmlFor="network-filter" className="text-sm text-zinc-400">{t('alerts.filter.network')}</label>
             <select
               id="network-filter"
               value={selectedNetwork}
@@ -159,7 +179,7 @@ export default function GlobalAlertsPage() {
             >
               {networks.map((net) => (
                 <option key={net} value={net}>
-                  {net === 'all' ? 'All Networks' : net.charAt(0).toUpperCase() + net.slice(1)}
+                  {net === 'all' ? t('alerts.filter.allNetworks') : t(`common.network.${net}`)}
                 </option>
               ))}
             </select>
@@ -167,7 +187,7 @@ export default function GlobalAlertsPage() {
 
           {/* Contract filter */}
           <div className="flex items-center gap-2">
-            <label htmlFor="contract-filter" className="text-sm text-zinc-400">Contract:</label>
+            <label htmlFor="contract-filter" className="text-sm text-zinc-400">{t('alerts.filter.contract')}</label>
             <select
               id="contract-filter"
               value={selectedContract}
@@ -176,7 +196,7 @@ export default function GlobalAlertsPage() {
             >
               {contractOptions.map((id) => (
                 <option key={id} value={id}>
-                  {id === 'all' ? 'All Contracts' : contractMap[id]?.label || truncateId(id, 12)}
+                  {id === 'all' ? t('alerts.filter.allContracts') : contractMap[id]?.label || truncateId(id, 12)}
                 </option>
               ))}
             </select>
@@ -184,15 +204,15 @@ export default function GlobalAlertsPage() {
 
           {/* Sort order */}
           <div className="flex items-center gap-2">
-            <label htmlFor="sort-order" className="text-sm text-zinc-400">Sort:</label>
+            <label htmlFor="sort-order" className="text-sm text-zinc-400">{t('alerts.filter.sort')}</label>
             <select
               id="sort-order"
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as 'desc' | 'asc')}
               className="px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
             >
-              <option value="desc">Newest First</option>
-              <option value="asc">Oldest First</option>
+              <option value="desc">{t('alerts.sort.newest')}</option>
+              <option value="asc">{t('alerts.sort.oldest')}</option>
             </select>
           </div>
         </div>
@@ -201,19 +221,19 @@ export default function GlobalAlertsPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-2xl font-bold text-zinc-100">{allAlerts.length}</p>
-            <p className="text-xs text-zinc-500">Total Alerts</p>
+            <p className="text-xs text-zinc-500">{t('alerts.stats.total')}</p>
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-2xl font-bold text-zinc-100">{filteredAlerts.length}</p>
-            <p className="text-xs text-zinc-500">Filtered</p>
+            <p className="text-xs text-zinc-500">{t('alerts.stats.filtered')}</p>
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-2xl font-bold text-zinc-100">{new Set(allAlerts.map(a => a.contract_id)).size}</p>
-            <p className="text-xs text-zinc-500">Contracts</p>
+            <p className="text-xs text-zinc-500">{t('alerts.stats.contracts')}</p>
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-2xl font-bold text-zinc-100">{new Set(allAlerts.map(a => a.network)).size}</p>
-            <p className="text-xs text-zinc-500">Networks</p>
+            <p className="text-xs text-zinc-500">{t('alerts.stats.networks')}</p>
           </div>
         </div>
       </div>
@@ -227,9 +247,9 @@ export default function GlobalAlertsPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </div>
-            <h2 className="text-xl font-semibold text-zinc-100">No alerts found</h2>
+            <h2 className="text-xl font-semibold text-zinc-100">{t('alerts.empty.title')}</h2>
             <p className="text-sm text-zinc-400">
-              {searchHash ? 'Try a different transaction hash' : 'No alerts match your filters'}
+              {searchHash ? t('alerts.empty.searchHint') : t('alerts.empty.filterHint')}
             </p>
           </div>
         </div>
@@ -266,14 +286,14 @@ export default function GlobalAlertsPage() {
                       <p className="text-sm font-mono text-zinc-300">{alert.rule_triggered}</p>
                       {alert.amount !== undefined && (
                         <p className="text-xs text-indigo-400">
-                          {formatAmountValue(alert.amount)} XLM
+                          {t('alerts.amount.xlm', { amount: formatAmountValue(alert.amount) })}
                         </p>
                       )}
                     </div>
                     <div className="text-right">
                       <p className="text-sm text-zinc-300">{formatDate(alert.timestamp)}</p>
                       <p className="text-xs text-zinc-500">
-                        {new Date(alert.timestamp).toLocaleTimeString()}
+                        {formatTime(alert.timestamp)}
                       </p>
                     </div>
                   </div>
@@ -296,5 +316,4 @@ function loadAllAlerts(): AlertPayload[] {
   } catch {
     return []
   }
-}
 }

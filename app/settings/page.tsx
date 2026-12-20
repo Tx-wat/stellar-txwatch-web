@@ -1,44 +1,45 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/lib/storage'
-import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import { useTranslation } from '@/lib/i18n/LocaleProvider'
 import Toast from '@/components/Toast'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
-/** Ping the configured backend's health endpoint with the current API key. */
-async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL
-  if (!baseUrl) return { ok: false, message: 'NEXT_PUBLIC_API_URL is not configured' }
+type ConnectionResult =
+  | { kind: 'connected'; status: number }
+  | { kind: 'server-error'; status: number }
+  | { kind: 'failed'; reason: string }
 
+// Technical identifiers shown verbatim inside translated sentences.
+const API_KEY_STORAGE_NAME = 'txwatch_api_key'
+const HEALTH_ENDPOINT = '/health'
+
+/** Ping the configured backend's health endpoint with the current API key. */
+async function pingBackend(baseUrl: string, signal?: AbortSignal): Promise<ConnectionResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   const apiKey = getApiKey()
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
 
   try {
-    let res = await fetch(`${baseUrl.replace(/\/$/, '')}/health`, { headers, signal })
+    const root = baseUrl.replace(/\/$/, '')
+    let res = await fetch(`${root}${HEALTH_ENDPOINT}`, { headers, signal })
     if (res.status === 404) {
-      res = await fetch(baseUrl.replace(/\/$/, ''), { headers, signal })
+      res = await fetch(root, { headers, signal })
     }
-    return {
-      ok: res.ok,
-      message: res.ok
-        ? `Connected (${res.status})`
-        : `Server returned ${res.status}`,
-    }
+    return res.ok
+      ? { kind: 'connected', status: res.status }
+      : { kind: 'server-error', status: res.status }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err
-    return {
-      ok: false,
-      message: `Connection failed: ${err instanceof Error ? err.message : String(err)}`,
-    }
+    return { kind: 'failed', reason: err instanceof Error ? err.message : String(err) }
   }
 }
 
 export default function SettingsPage() {
+  const { t, tRich } = useTranslation()
   const [mounted, setMounted] = useState(false)
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
@@ -52,6 +53,8 @@ export default function SettingsPage() {
   const testAbortRef = useRef<AbortController | null>(null)
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
 
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
@@ -62,8 +65,13 @@ export default function SettingsPage() {
       setApiKeyState(stored)
       setInputKey(stored)
     }
-    const settings = getSettings()
+    const settings = getSettings() as ReturnType<typeof getSettings> & {
+      soundNotification?: boolean
+      pushNotification?: boolean
+    }
     setExplorerState(settings.explorer)
+    setSoundEnabled(Boolean(settings.soundNotification))
+    setPushEnabled(Boolean(settings.pushNotification))
     setMounted(true)
   }, [])
 
@@ -75,10 +83,21 @@ export default function SettingsPage() {
     return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
   }
 
+  function describeConnection(result: ConnectionResult): string {
+    switch (result.kind) {
+      case 'connected':
+        return t('settings.test.result.connected', { status: result.status })
+      case 'server-error':
+        return t('settings.test.result.serverError', { status: result.status })
+      case 'failed':
+        return t('settings.test.result.failed', { reason: result.reason })
+    }
+  }
+
   function handleSave() {
     const trimmed = inputKey.trim()
     if (!trimmed) {
-      setToast({ message: 'API key cannot be empty', type: 'error' })
+      setToast({ message: t('settings.apiKey.toast.empty'), type: 'error' })
       return
     }
     setSaving(true)
@@ -88,7 +107,7 @@ export default function SettingsPage() {
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
-    setToast({ message: 'API key saved', type: 'success' })
+    setToast({ message: t('settings.apiKey.toast.saved'), type: 'success' })
   }
 
   function handleClear() {
@@ -99,7 +118,7 @@ export default function SettingsPage() {
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
-    setToast({ message: 'API key cleared', type: 'success' })
+    setToast({ message: t('settings.apiKey.toast.cleared'), type: 'success' })
   }
 
   function handleCancelEdit() {
@@ -108,9 +127,10 @@ export default function SettingsPage() {
   }
 
   async function handleTestConnection() {
-    if (!apiConfigured) {
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL
+    if (!baseUrl) {
       setTestStatus('error')
-      setTestMessage('NEXT_PUBLIC_API_URL is not configured. Set it in .env.local to enable backend connection.')
+      setTestMessage(t('settings.test.notConfigured'))
       return
     }
     testAbortRef.current?.abort()
@@ -121,19 +141,19 @@ export default function SettingsPage() {
     setTestMessage(null)
 
     try {
-      const result = await testApiConnection(controller.signal)
-      setTestStatus(result.ok ? 'ok' : 'error')
-      setTestMessage(result.message)
+      const result = await pingBackend(baseUrl, controller.signal)
+      setTestStatus(result.kind === 'connected' ? 'ok' : 'error')
+      setTestMessage(describeConnection(result))
     } catch (err) {
       setTestStatus('error')
-      setTestMessage(err instanceof Error ? err.message : 'Connection failed')
+      setTestMessage(err instanceof Error ? err.message : t('settings.test.result.failedGeneric'))
     }
   }
 
   function handleSaveExplorer(id: ExplorerId) {
     setExplorerState(id)
     saveSettings({ explorer: id })
-    setToast({ message: 'Explorer preference saved', type: 'success' })
+    setToast({ message: t('settings.explorer.toast.saved'), type: 'success' })
   }
 
   if (!mounted) return null
@@ -143,8 +163,8 @@ export default function SettingsPage() {
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
       <div className="max-w-2xl mx-auto space-y-8">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Settings</h1>
-          <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
+          <h1 className="text-2xl font-bold text-zinc-100">{t('settings.title')}</h1>
+          <p className="text-sm text-zinc-500 mt-1">{t('settings.subtitle')}</p>
         </div>
 
         {/* API Mode banner */}
@@ -153,18 +173,17 @@ export default function SettingsPage() {
             ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
             : 'bg-amber-500/10 border-amber-500/20 text-amber-400'
         }`}>
-          {apiConfigured
-            ? '✓ Backend API mode active — requests will be authenticated with your API key.'
-            : '⚠ NEXT_PUBLIC_API_URL is not set. The app is running in local/mock mode. Set NEXT_PUBLIC_API_URL in .env.local to use the backend.'}
+          {apiConfigured ? t('settings.banner.active') : t('settings.banner.inactive')}
         </div>
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">{t('settings.apiKey.title')}</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Stored locally in your browser under <code className="text-zinc-400 font-mono">txwatch_api_key</code>.
-              Sent as a Bearer token on every request to the txwatch-core API.
+              {tRich('settings.apiKey.description', {
+                storageKey: <code className="text-zinc-400 font-mono">{API_KEY_STORAGE_NAME}</code>,
+              })}
             </p>
           </div>
 
@@ -172,7 +191,7 @@ export default function SettingsPage() {
             <>
               {/* Display saved key */}
               <div>
-                <label className="block text-sm font-medium text-zinc-300 mb-1.5">Current Key</label>
+                <label className="block text-sm font-medium text-zinc-300 mb-1.5">{t('settings.apiKey.current')}</label>
                 <div className="flex items-center gap-2">
                   <div className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 overflow-x-auto">
                     {revealed ? apiKey : maskKey(apiKey)}
@@ -181,9 +200,9 @@ export default function SettingsPage() {
                     type="button"
                     onClick={() => setRevealed((r) => !r)}
                     className="px-3 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors whitespace-nowrap"
-                    aria-label={revealed ? 'Hide key' : 'Reveal key'}
+                    aria-label={revealed ? t('settings.apiKey.hideLabel') : t('settings.apiKey.revealLabel')}
                   >
-                    {revealed ? 'Hide' : 'Reveal'}
+                    {revealed ? t('settings.apiKey.hide') : t('settings.apiKey.reveal')}
                   </button>
                 </div>
               </div>
@@ -195,14 +214,14 @@ export default function SettingsPage() {
                   onClick={() => { setEditing(true); setInputKey(apiKey); setRevealed(false) }}
                   className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
                 >
-                  Replace
+                  {t('settings.apiKey.replace')}
                 </button>
                 <button
                   type="button"
                   onClick={handleClear}
                   className="px-4 py-2 rounded-lg border border-red-700 hover:border-red-500 text-sm text-red-400 hover:text-red-300 transition-colors"
                 >
-                  Clear
+                  {t('settings.apiKey.clear')}
                 </button>
               </div>
             </>
@@ -211,11 +230,11 @@ export default function SettingsPage() {
               {/* Input new key */}
               <div>
                 <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-                  {apiKey ? 'New API Key' : 'Enter API Key'}
+                  {apiKey ? t('settings.apiKey.newLabel') : t('settings.apiKey.enterLabel')}
                 </label>
                 <input
                   type={revealed ? 'text' : 'password'}
-                  placeholder="Paste your txwatch-core API key"
+                  placeholder={t('settings.apiKey.placeholder')}
                   value={inputKey}
                   onChange={(e) => setInputKey(e.target.value)}
                   className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
@@ -229,7 +248,7 @@ export default function SettingsPage() {
                   disabled={saving || !inputKey.trim()}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors"
                 >
-                  {saving ? 'Saving...' : 'Save Key'}
+                  {saving ? t('settings.apiKey.saving') : t('settings.apiKey.save')}
                 </button>
                 {apiKey && (
                   <button
@@ -237,7 +256,7 @@ export default function SettingsPage() {
                     onClick={handleCancelEdit}
                     className="px-4 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-400 hover:text-zinc-200 transition-colors"
                   >
-                    Cancel
+                    {t('settings.apiKey.cancel')}
                   </button>
                 )}
                 <button
@@ -245,7 +264,7 @@ export default function SettingsPage() {
                   onClick={() => setRevealed((r) => !r)}
                   className="px-3 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
                 >
-                  {revealed ? 'Hide' : 'Reveal'}
+                  {revealed ? t('settings.apiKey.hide') : t('settings.apiKey.reveal')}
                 </button>
               </div>
             </>
@@ -255,10 +274,8 @@ export default function SettingsPage() {
         {/* Explorer Preference card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
-            <p className="text-sm text-zinc-500 mt-1">
-              Choose which block explorer opens when you click transaction and contract links.
-            </p>
+            <h2 className="text-lg font-semibold text-zinc-100">{t('settings.explorer.title')}</h2>
+            <p className="text-sm text-zinc-500 mt-1">{t('settings.explorer.description')}</p>
           </div>
           <div className="space-y-2">
             {EXPLORERS.map((e) => (
@@ -272,8 +289,8 @@ export default function SettingsPage() {
                     : 'border-zinc-700 hover:border-zinc-500 text-zinc-300'
                 }`}
               >
-                <p className="text-sm font-medium">{e.name}</p>
-                <p className="text-xs text-zinc-500 mt-0.5">{e.description}</p>
+                <p className="text-sm font-medium">{t(`settings.explorer.option.${e.id}.name`)}</p>
+                <p className="text-xs text-zinc-500 mt-0.5">{t(`settings.explorer.option.${e.id}.description`)}</p>
               </button>
             ))}
           </div>
@@ -282,9 +299,11 @@ export default function SettingsPage() {
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
+            <h2 className="text-lg font-semibold text-zinc-100">{t('settings.test.title')}</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.
+              {tRich('settings.test.description', {
+                endpoint: <code className="text-zinc-400 font-mono">{HEALTH_ENDPOINT}</code>,
+              })}
             </p>
           </div>
 
@@ -295,19 +314,19 @@ export default function SettingsPage() {
               disabled={testStatus === 'testing' || !apiKey}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors"
             >
-              {testStatus === 'testing' ? 'Testing...' : 'Test Connection'}
+              {testStatus === 'testing' ? t('settings.test.testing') : t('settings.test.button')}
             </button>
 
             {testStatus === 'ok' && (
               <span className="inline-flex items-center gap-1.5 text-sm text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Connected
+                {t('settings.test.connected')}
               </span>
             )}
             {testStatus === 'error' && (
               <span className="inline-flex items-center gap-1.5 text-sm text-red-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                Failed
+                {t('settings.test.failed')}
               </span>
             )}
           </div>
@@ -323,19 +342,15 @@ export default function SettingsPage() {
           )}
 
           {!apiKey && (
-            <p className="text-xs text-zinc-500">
-              Save an API key first to test the connection.
-            </p>
+            <p className="text-xs text-zinc-500">{t('settings.test.needsKey')}</p>
           )}
         </div>
 
         {/* Sound Notification card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
-            <p className="text-sm text-zinc-500 mt-1">
-              Play a short audio tone when a new alert arrives via WebSocket.
-            </p>
+            <h2 className="text-lg font-semibold text-zinc-100">{t('settings.sound.title')}</h2>
+            <p className="text-sm text-zinc-500 mt-1">{t('settings.sound.description')}</p>
           </div>
           <label className="inline-flex items-center gap-3 cursor-pointer">
             <input
@@ -346,19 +361,17 @@ export default function SettingsPage() {
                 saveSettings({ soundNotification: e.target.checked })
               }}
               className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              aria-label="Enable sound notifications"
+              aria-label={t('settings.sound.label')}
             />
-            <span className="text-sm text-zinc-300">Enable sound notifications</span>
+            <span className="text-sm text-zinc-300">{t('settings.sound.label')}</span>
           </label>
         </div>
 
         {/* Push Notification card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
-            <p className="text-sm text-zinc-500 mt-1">
-              Send a browser notification when a new alert arrives via WebSocket. Your browser will request permission on the first alert.
-            </p>
+            <h2 className="text-lg font-semibold text-zinc-100">{t('settings.push.title')}</h2>
+            <p className="text-sm text-zinc-500 mt-1">{t('settings.push.description')}</p>
           </div>
           <label className="inline-flex items-center gap-3 cursor-pointer">
             <input
@@ -369,9 +382,9 @@ export default function SettingsPage() {
                 saveSettings({ pushNotification: e.target.checked })
               }}
               className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              aria-label="Enable browser push notifications"
+              aria-label={t('settings.push.label')}
             />
-            <span className="text-sm text-zinc-300">Enable browser push notifications</span>
+            <span className="text-sm text-zinc-300">{t('settings.push.label')}</span>
           </label>
         </div>
       </div>

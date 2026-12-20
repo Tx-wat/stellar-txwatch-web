@@ -1,12 +1,11 @@
 import { HORIZON_URLS, SOROBAN_RPC_URLS, isValidUrl } from '@/lib/stellar'
-import { getApiKey } from '@/lib/storage'
-import type { Network, WatchedContract } from '@/types'
-import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
 import { env } from '@/lib/env'
 import { getApiKey } from '@/lib/storage'
-import type { Network } from '@/types'
+import type { Network, WatchedContract } from '@/types'
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
+// `env` already trims the value and strips trailing slashes, so `${BASE_URL}${path}`
+// never produces a double slash for paths that start with '/'.
+const BASE_URL = env.NEXT_PUBLIC_API_URL
 
 /** Returns true when the backend API is configured. */
 export function isApiConfigured(): boolean {
@@ -23,23 +22,32 @@ function getAuthHeaders(): Record<string, string> {
   return key ? { Authorization: `Bearer ${key}` } : {}
 }
 
+function headersToRecord(init?: HeadersInit): Record<string, string> {
+  if (!init) return {}
+  if (init instanceof Headers) {
+    const record: Record<string, string> = {}
+    init.forEach((value, name) => {
+      record[name] = value
+    })
+    return record
+  }
+  if (Array.isArray(init)) return Object.fromEntries(init)
+  return { ...init }
+}
+
 export async function apiFetch<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
-  const headers = new Headers(options?.headers)
-  if (!headers.has('content-type')) {
-    headers.set('Content-Type', 'application/json')
+  const headersRecord = headersToRecord(options?.headers)
+  if (!Object.keys(headersRecord).some((name) => name.toLowerCase() === 'content-type')) {
+    headersRecord['Content-Type'] = 'application/json'
   }
   const apiKey = getApiKey()
   if (apiKey) {
     headersRecord['Authorization'] = `Bearer ${apiKey}`
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers,
-  })
   let res: Response
   try {
     res = await fetch(`${BASE_URL}${path}`, {
@@ -303,16 +311,6 @@ export async function fetchTokenDecimals(
 export interface TestWebhookResult {
   status: number
   ok: boolean
-}
-
-/**
- * Sends a mock alert payload to a webhook URL so users can verify delivery
- * before going live. The fourth argument accepts either a timeout in
- * milliseconds or an AbortSignal supplied by the caller.
- */
-export interface TestWebhookResult {
-  status: number
-  ok: boolean
   /** First 200 chars of the response body, for display purposes. */
   bodyPreview: string
 }
@@ -324,9 +322,6 @@ export async function sendTestWebhook(
   timeoutOrSignal: number | AbortSignal = 10000,
   signers?: string[]
 ): Promise<TestWebhookResult> {
-  signal?: AbortSignal,
-  signers?: string[]
-): Promise<{ status: number; ok: boolean }> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -342,14 +337,16 @@ export async function sendTestWebhook(
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
   }
 
-  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  // Callers may pass their own AbortSignal; otherwise fall back to a timeout.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
-  let requestSignal = signal
+  let requestSignal: AbortSignal
 
-  if (!requestSignal) {
+  if (typeof timeoutOrSignal === 'number') {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), 10000)
+    timeoutId = setTimeout(() => controller.abort(), timeoutOrSignal)
     requestSignal = controller.signal
+  } else {
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -359,10 +356,6 @@ export async function sendTestWebhook(
       body: JSON.stringify(payload),
       signal: requestSignal,
     })
-    if (!res.ok) {
-      throw new Error(`Webhook returned ${res.status}`)
-    }
-    return { status: res.status, ok: res.ok }
     let bodyPreview = ''
     try {
       const text = await res.text()

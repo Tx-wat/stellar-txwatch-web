@@ -27,6 +27,14 @@ const envSchema = z.object({
   NEXT_PUBLIC_API_URL: optionalBaseUrl('NEXT_PUBLIC_API_URL'),
   NEXT_PUBLIC_HORIZON_URL: optionalBaseUrl('NEXT_PUBLIC_HORIZON_URL'),
   NEXT_PUBLIC_SOROBAN_RPC_URL: optionalBaseUrl('NEXT_PUBLIC_SOROBAN_RPC_URL'),
+  // Per-network overrides consumed by lib/stellar.ts (`NEXT_PUBLIC_<KIND>_<NETWORK>`).
+  NEXT_PUBLIC_HORIZON_URL_MAINNET: optionalBaseUrl('NEXT_PUBLIC_HORIZON_URL_MAINNET'),
+  NEXT_PUBLIC_HORIZON_URL_TESTNET: optionalBaseUrl('NEXT_PUBLIC_HORIZON_URL_TESTNET'),
+  NEXT_PUBLIC_HORIZON_URL_FUTURENET: optionalBaseUrl('NEXT_PUBLIC_HORIZON_URL_FUTURENET'),
+  NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET: optionalBaseUrl('NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET'),
+  NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET: optionalBaseUrl('NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET'),
+  NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET: optionalBaseUrl('NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET'),
+  WEBHOOK_TEST_URL: optionalBaseUrl('WEBHOOK_TEST_URL'),
   DEBUG_STORAGE: z
     .string()
     .optional()
@@ -39,18 +47,15 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>
 
-function readEnv(): Env {
-  // Each variable must be referenced as a literal `process.env.NAME` so
-  // Next.js inlines it into the client bundle; reading through an alias or
-  // spreading process.env would yield undefined in the browser.
-  const result = envSchema.safeParse({
-    NODE_ENV: process.env.NODE_ENV,
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
-    NEXT_PUBLIC_HORIZON_URL: process.env.NEXT_PUBLIC_HORIZON_URL,
-    NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
-    DEBUG_STORAGE: process.env.DEBUG_STORAGE,
-    ANALYZE: process.env.ANALYZE,
-  })
+/** Names of every variable the schema understands. */
+export const ENV_KEYS = Object.keys(envSchema.shape) as Array<keyof Env>
+
+/**
+ * Parses a raw variable map against the schema. Throws one error that lists
+ * every invalid variable by name together with a hint on how to fix it.
+ */
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const result = envSchema.safeParse(source)
 
   if (!result.success) {
     const issues = result.error.issues
@@ -62,6 +67,27 @@ function readEnv(): Env {
   }
 
   return result.data
+}
+
+function readEnv(): Env {
+  // Each variable must be referenced as a literal `process.env.NAME` so
+  // Next.js inlines it into the client bundle; reading through an alias or
+  // spreading process.env would yield undefined in the browser.
+  return parseEnv({
+    NODE_ENV: process.env.NODE_ENV,
+    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
+    NEXT_PUBLIC_HORIZON_URL: process.env.NEXT_PUBLIC_HORIZON_URL,
+    NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
+    NEXT_PUBLIC_HORIZON_URL_MAINNET: process.env.NEXT_PUBLIC_HORIZON_URL_MAINNET,
+    NEXT_PUBLIC_HORIZON_URL_TESTNET: process.env.NEXT_PUBLIC_HORIZON_URL_TESTNET,
+    NEXT_PUBLIC_HORIZON_URL_FUTURENET: process.env.NEXT_PUBLIC_HORIZON_URL_FUTURENET,
+    NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET,
+    NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET,
+    NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET,
+    WEBHOOK_TEST_URL: process.env.WEBHOOK_TEST_URL,
+    DEBUG_STORAGE: process.env.DEBUG_STORAGE,
+    ANALYZE: process.env.ANALYZE,
+  })
 }
 
 export const env = readEnv()

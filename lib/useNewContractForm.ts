@@ -5,7 +5,8 @@ import { isValidContractId, isValidUrl } from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { sendTestWebhook } from '@/lib/api'
-import { useFreighterConnection } from '@/hooks/useFreighterConnection'
+import { useWalletConnection } from '@/hooks/useWalletConnection'
+import { walletGateMessage } from '@/lib/walletErrors'
 
 interface FormErrors {
   label?: string
@@ -21,7 +22,8 @@ export function useNewContractForm() {
   const {
     isConnected,
     publicKey,
-  } = useFreighterConnection()
+    error: walletError,
+  } = useWalletConnection()
 
   const [label, setLabel] = useState('')
   const [contractId, setContractId] = useState('')
@@ -124,7 +126,7 @@ export function useNewContractForm() {
     }
 
     if (!isConnected) {
-      setErrors({ wallet: 'Connect your Freighter wallet to save contracts' })
+      setErrors({ wallet: walletGateMessage(walletError, 'save contracts') })
       return
     }
 

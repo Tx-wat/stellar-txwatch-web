@@ -19,7 +19,8 @@ import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
 import { useContracts } from '@/hooks/useContracts'
-import { useFreighterConnection } from '@/hooks/useFreighterConnection'
+import { useWalletConnection } from '@/hooks/useWalletConnection'
+import { walletGateMessage } from '@/lib/walletErrors'
 import RuleBuilder from '@/components/RuleBuilder'
 import FreighterConnect from '@/components/FreighterConnect'
 import Toast from '@/components/Toast'
@@ -168,7 +169,7 @@ type ImportSummary = CsvImportResult
 export default function NewContractPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { isConnected, publicKey } = useFreighterConnection()
+  const { isConnected, publicKey, error: walletError } = useWalletConnection()
   const { contracts, add: addContract } = useContracts()
   const [networkWarning, setNetworkWarning] = useState<string | null>(null)
   const [label, setLabel] = useState('')
@@ -514,7 +515,7 @@ export default function NewContractPage() {
     if (Object.keys(e).length > 0) { setErrors(e); return }
 
     if (!isConnected) {
-      setErrors({ wallet: 'Connect your Freighter wallet to save contracts' })
+      setErrors({ wallet: walletGateMessage(walletError, 'save contracts') })
       return
     }
 
@@ -593,7 +594,7 @@ export default function NewContractPage() {
 
   async function handleCsvFile(file: File) {
     if (!isConnected) {
-      setErrors((prev) => ({ ...prev, wallet: 'Connect your Freighter wallet to import contracts' }))
+      setErrors((prev) => ({ ...prev, wallet: walletGateMessage(walletError, 'import contracts') }))
       return
     }
     setImporting(true)

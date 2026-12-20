@@ -51,6 +51,20 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
 
+## User-facing strings (i18n)
+
+New UI copy goes in a dictionary, not in JSX. English is the source of truth; no translation platform is assumed yet.
+
+- **One module per feature** in `lib/i18n/messages/` (`settings.ts`, `alerts.ts`, `contracts.ts`, ...), plus `common.ts` for strings shared by several routes. Each module is a plain `as const` object of flat keys prefixed with the feature name (`settings.apiKey.title`). Register new modules in `lib/i18n/messages/en.ts`; a key may only be defined once.
+- **Read strings with `useTranslation()`** from `@/lib/i18n/LocaleProvider`:
+  - `t('settings.title')` looks up a key; `t('contracts.card.select', { label })` fills `{label}` placeholders.
+  - `tn('contracts.footer.rules', count)` picks the plural form. Define both `<base>.one` and `<base>.other`, each using `{count}`.
+  - `tRich('settings.apiKey.description', { storageKey: <code>...</code> })` fills placeholders with React nodes (links, `<code>`) so translators can reorder them.
+  - `formatNumber`, `formatDate`, `formatTime` and `formatDateTime` use `Intl` for the active locale. Prefer them over `toLocale*String()`.
+- **Do not concatenate sentences.** Put the whole sentence in the dictionary with `{params}` for the dynamic parts; word order differs between languages. Technical identifiers (env var names, storage keys, endpoints) are passed in as params or slots.
+- Keys are typed (`MessageKey`), so a typo is a compile error. Other locales are partial overlays on English and fall back key by key.
+- Routes already migrated (`app/settings`, `app/alerts`, `app/contracts`) are guarded by `lib/i18n/__tests__/noLiteralCopy.test.ts`, which fails on literal copy in JSX text, text attributes (`aria-label`, `placeholder`, `title`, `alt`) and string results of expressions. When you migrate another route, add its page file to `PILOT_ROUTES` in that test.
+
 ## Architecture decisions
 
 Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs/adr/README.md), using the MADR format. Read the existing ADRs before proposing changes in these areas:
