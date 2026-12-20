@@ -57,6 +57,7 @@ Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs
 
 - [ADR-0001: localStorage-first storage with optional core API](./docs/adr/0001-localstorage-first-storage.md)
 - [ADR-0002: Freighter as the only supported wallet](./docs/adr/0002-freighter-only-wallet.md)
+- [ADR-0003: Live alert ingestion transport (SSE) and credential handling](./docs/adr/0003-live-alert-ingestion.md)
 
 If your change introduces or reverses an architectural decision, add a new ADR from [`docs/adr/template.md`](./docs/adr/template.md) in the same PR.
 
