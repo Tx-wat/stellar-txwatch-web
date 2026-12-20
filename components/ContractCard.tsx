@@ -8,6 +8,8 @@ import { formatDate as defaultFormatDate, formatRelativeTime } from '@/lib/forma
 import { useTimezone } from './TimezoneProvider'
 import { getTodayAlertCount, onAlertsChange } from '@/lib/storage'
 import { getDailyAlertCounts } from '@/lib/storage'
+import { useExplorerPreference } from '@/hooks/useExplorerPreference'
+import { buildContractUrl } from '@/lib/explorer'
 
 /** Pure SVG sparkline showing the last 7 days of alert activity. */
 function ActivitySparkline({ contractId }: { contractId: string }) {
@@ -103,6 +105,8 @@ function ContractCard({
   searchQuery = '',
 }: ContractCardProps) {
   const router = useRouter()
+  const { explorer } = useExplorerPreference()
+  const contractUrl = buildContractUrl(explorer, contract.network, contract.contract_id)
   const hasWebhook = Boolean(contract.webhook_url)
   const isPaused = contract.enabled === false
   const [active, setActive] = useState(highlight)
@@ -181,7 +185,20 @@ function ContractCard({
               {highlightMatch(contract.label, searchQuery)}
             </h3>
             <p className="text-xs font-mono text-zinc-500 mt-0.5">
-              {highlightMatch(truncateId(contract.contract_id), searchQuery)}
+              {contractUrl ? (
+                <a
+                  href={contractUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                  className="hover:text-indigo-400 hover:underline transition-colors"
+                  title="View contract on explorer"
+                >
+                  {highlightMatch(truncateId(contract.contract_id), searchQuery)}
+                </a>
+              ) : (
+                highlightMatch(truncateId(contract.contract_id), searchQuery)
+              )}
             </p>
             <p className="text-xs text-zinc-500 mt-0.5">
               Updated {formatRelativeTime(contract.updated_at)}
@@ -276,6 +293,24 @@ function ContractCard({
             </svg>
             Compare
           </button>
+          {contractUrl && (
+            <a
+              role="menuitem"
+              href={contractUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e: React.MouseEvent) => {
+                e.stopPropagation()
+                setMenuOpen(false)
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition-colors"
+            >
+              <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+              </svg>
+              View on explorer
+            </a>
+          )}
         </div>
       )}
     </div>

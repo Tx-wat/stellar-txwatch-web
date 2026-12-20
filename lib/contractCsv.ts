@@ -25,10 +25,77 @@ export interface CsvRowError {
   message: string
 }
 
+/** One structured reconciliation entry for a rejected or duplicated input row. */
+export interface CsvReportRow {
+  /** 1-based input row number (header counts as row 1 when present). */
+  row: number
+  /** Field that failed validation, or `duplicate` for already-registered rows. */
+  field: string
+  /** Human-readable reason the row was rejected. */
+  reason: string
+  /** Suggested correction so the row can be re-imported. */
+  suggestedFix: string
+}
+
 export interface CsvImportResult {
   imported: number
   skipped: number
   errors: CsvRowError[]
+  /** Structured per-row reconciliation entries (one per failing field). */
+  reportRows: CsvReportRow[]
+  /** Rows accepted and saved. */
+  accepted: number
+  /** Rows rejected because the contract was already registered. */
+  duplicated: number
+  /** Rows rejected for validation failures. */
+  rejected: number
+}
+
+/** Column order of the downloadable reconciliation report. */
+export const REPORT_COLUMNS = ['row', 'field', 'reason', 'suggested_fix'] as const
+
+const MASK = '[redacted]'
+
+/** Patterns that look like secret material and must never be echoed in reports. */
+const SECRET_PATTERNS: RegExp[] = [
+  /sk_(?:live|test)_[A-Za-z0-9]+/i,
+  /rk_(?:live|test)_[A-Za-z0-9]+/i,
+  /gh[pousr]_[A-Za-z0-9]{10,}/,
+  /xox[abprs]-[A-Za-z0-9-]{10,}/,
+  /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /(?:secret|token|password|api[_-]?key)\s*[:=]\s*\S+/i,
+]
+
+/** Masks any value that looks like secret material; safe identifiers pass through. */
+export function maskSecretLike(value: string): string {
+  if (!value) return value
+  if (SECRET_PATTERNS.some((pattern) => pattern.test(value))) return MASK
+  return value
+}
+
+/** Escapes a single CSV cell using the shared quoting conventions. */
+export function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`
+  }
+  return value
+}
+
+/** Serializes reconciliation report rows to CSV text (header + one line per row). */
+export function serializeReportCsv(rows: CsvReportRow[]): string {
+  const header = REPORT_COLUMNS.join(',')
+  const lines = rows.map((row) =>
+    [
+      String(row.row),
+      maskSecretLike(row.field),
+      maskSecretLike(row.reason),
+      maskSecretLike(row.suggestedFix),
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  )
+  return [header, ...lines].join('\n')
 }
 
 /** Parses a single CSV line, supporting quoted cells and escaped quotes. */
@@ -92,8 +159,11 @@ export function importContractsFromCsv(
   existing: WatchedContract[] = getContracts()
 ): CsvImportResult {
   const errors: CsvRowError[] = []
+  const reportRows: CsvReportRow[] = []
   let imported = 0
   let skipped = 0
+  let duplicated = 0
+  let rejected = 0
 
   const lines = text
     .split(/\r?\n/)
@@ -101,7 +171,15 @@ export function importContractsFromCsv(
     .filter((line) => line.length > 0)
 
   if (lines.length === 0) {
-    return { imported: 0, skipped: 0, errors: [{ line: 0, message: 'CSV file is empty' }] }
+    return {
+      imported: 0,
+      skipped: 0,
+      errors: [{ line: 0, message: 'CSV file is empty' }],
+      reportRows: [],
+      accepted: 0,
+      duplicated: 0,
+      rejected: 0,
+    }
   }
 
   const header = parseCsvLine(lines[0]).map((cell) => cell.toLowerCase())
@@ -116,6 +194,10 @@ export function importContractsFromCsv(
         imported: 0,
         skipped: 0,
         errors: [{ line: 1, message: `Missing column(s): ${missing.join(', ')}` }],
+        reportRows: [],
+        accepted: 0,
+        duplicated: 0,
+        rejected: 0,
       }
     }
   }
@@ -136,37 +218,65 @@ export function importContractsFromCsv(
     const webhookUrl = get('webhook_url')
 
     const rowIssues: string[] = []
+    const rowReport: CsvReportRow[] = []
+    const addIssue = (field: string, reason: string, suggestedFix: string) => {
+      rowIssues.push(reason)
+      rowReport.push({ row: lineNumber, field, reason, suggestedFix })
+    }
+
     if (!contractId) {
-      rowIssues.push('contract_id is required')
+      addIssue('contract_id', 'contract_id is required', 'Provide a Stellar contract ID (starts with C)')
     } else if (!isValidContractId(contractId)) {
-      rowIssues.push('invalid contract_id')
+      addIssue(
+        'contract_id',
+        `invalid contract_id "${maskSecretLike(contractId)}"`,
+        'Use a valid Stellar contract ID (starts with C, 56 characters)'
+      )
     }
     if (!label) {
-      rowIssues.push('label is required')
+      addIssue('label', 'label is required', 'Provide a short label for the contract')
     } else if (label.length > MAX_LABEL_LENGTH) {
-      rowIssues.push(`label must be ${MAX_LABEL_LENGTH} characters or less`)
+      addIssue(
+        'label',
+        `label must be ${MAX_LABEL_LENGTH} characters or less`,
+        `Shorten the label to ${MAX_LABEL_LENGTH} characters or fewer`
+      )
     }
     if (!network) {
-      rowIssues.push('network is required')
+      addIssue('network', 'network is required', `Use one of: ${VALID_NETWORKS.join(', ')}`)
     } else if (!VALID_NETWORKS.includes(network as Network)) {
-      rowIssues.push(`invalid network "${network}"`)
+      addIssue(
+        'network',
+        `invalid network "${maskSecretLike(network)}"`,
+        `Use one of: ${VALID_NETWORKS.join(', ')}`
+      )
     }
     if (!webhookUrl) {
-      rowIssues.push('webhook_url is required')
+      addIssue('webhook_url', 'webhook_url is required', 'Provide an http(s) webhook URL')
     } else if (!isValidWebhookUrl(webhookUrl)) {
-      rowIssues.push('invalid webhook_url')
+      addIssue('webhook_url', 'invalid webhook_url', 'Provide an http(s) webhook URL')
     }
 
     if (rowIssues.length === 0) {
       const key = contractKey(contractId, network)
       if (seen.has(key)) {
-        rowIssues.push('duplicate contract already registered')
+        addIssue(
+          'duplicate',
+          `duplicate contract already registered (${maskSecretLike(contractId)} on ${network})`,
+          'Remove this row or change the network to register it separately'
+        )
       }
     }
 
     if (rowIssues.length > 0) {
       skipped++
+      if (rowReport.some((entry) => entry.field === 'duplicate')) {
+        duplicated++
+      } else {
+        rejected++
+      }
       errors.push({ line: lineNumber, message: rowIssues.join('; ') })
+      reportRows.push(...rowReport)
       return
     }
 
@@ -185,5 +295,13 @@ export function importContractsFromCsv(
     imported++
   })
 
-  return { imported, skipped, errors }
+  return {
+    imported,
+    skipped,
+    errors,
+    reportRows,
+    accepted: imported,
+    duplicated,
+    rejected,
+  }
 }

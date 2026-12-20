@@ -13,8 +13,6 @@ import {
 } from '@/lib/storage'
 import {
   truncateId,
-  explorerContractUrl,
-  explorerTxUrl,
   isValidUrl,
   getSorobanRpcUrl,
   fetchContractMetadata,
@@ -28,10 +26,9 @@ import { useEffect, useState, useMemo, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule } from '@/types'
 import { getContract, deleteContract, deleteAlerts, getAlerts, saveContract } from '@/lib/storage'
-import { truncateId, explorerContractUrl, isValidUrl } from '@/lib/stellar'
-import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { useAnalytics } from '@/hooks/useAnalytics'
 import { useExplorerPreference } from '@/hooks/useExplorerPreference'
+import { buildContractUrl, buildTxUrl } from '@/lib/explorer'
 import { useToastOptional } from '@/components/ToastProvider'
 import { useTimezoneOptional } from '@/components/TimezoneProvider'
 import { useContracts } from '@/hooks/useContracts'
@@ -125,7 +122,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const toggleMode = timezone?.toggleMode ?? (() => {})
   const tzFormatDate = timezone?.formatDate ?? formatDate
   const isoString = timezone?.isoString ?? ((timestamp: number) => new Date(timestamp).toISOString())
-  const explorer = useExplorerPreference()
+  const explorerPreference = useExplorerPreference()
   const { syncStatus, lastSyncedAt } = useContracts()
 
   const [contract, setContract] = useState<WatchedContract | null>(null)
@@ -208,16 +205,6 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     return () => clearInterval(interval)
   }, [contract?.created_at])
 
-
-  // Explorer preference
-  const [explorer, setExplorer] = useState<ExplorerId>('stellar-expert')
-
-  useEffect(() => {
-    setExplorer(getSettings().explorer as ExplorerId)
-    return onSettingsChange(() => {
-      setExplorer(getSettings().explorer as ExplorerId)
-    })
-  }, [])
 
   // Contract instance TTL state
   const [liveUntilLedgerSeq, setLiveUntilLedgerSeq] = useState<number | null>(null)
@@ -584,6 +571,22 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const isMainnet = contract.network === 'mainnet'
   const canDelete = !isMainnet || deleteConfirmText === contract.label
 
+  // Preference-derived explorer links (#785). Core-provided links are kept as
+  // fallbacks when the chosen explorer lacks support for the link kind.
+  const contractExplorerUrl = buildContractUrl({
+    network: contract.network,
+    contractId: contract.contract_id,
+    explorer: explorerPreference,
+    fallbackUrl: contract.explorer_link,
+  })
+  const txUrlFor = (txHash: string, fallbackUrl?: string) =>
+    buildTxUrl({
+      network: contract.network,
+      txHash,
+      explorer: explorerPreference,
+      fallbackUrl,
+    })
+
   return (
     <div className="space-y-8 max-w-4xl">
       <ContractExpiryBanner liveUntilLedgerSeq={liveUntilLedgerSeq} currentLedger={currentLedger} />
@@ -643,7 +646,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
           </div>
           <div className="flex items-center gap-2">
             <a
-              href={explorerContractUrl(contract.network, contract.contract_id, explorer)}
+              href={contractExplorerUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-sm font-mono text-indigo-400 hover:text-indigo-300 transition-colors break-all"
@@ -1064,7 +1067,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
           </div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
-          <WebhookLog alerts={filteredAlerts} network={contract.network} />
+          <WebhookLog
+            alerts={filteredAlerts}
+            network={contract.network}
+            explorer={explorerPreference}
+            resolveTxUrl={(alert) =>
+              txUrlFor(alert.transaction_hash, alert.explorer_link ?? alert.horizon_link)
+            }
+          />
         </div>
       </div>
 
@@ -1118,7 +1128,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                         Ledger {event.ledger.toLocaleString()}
                       </span>
                       <a
-                        href={explorerTxUrl(contract.network, event.txHash)}
+                        href={txUrlFor(event.txHash)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"

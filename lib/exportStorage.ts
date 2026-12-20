@@ -133,11 +133,93 @@ export function parseContractSnapshot(json: string): ContractExportSnapshot {
 }
 
 /**
+ * A single per-row reconciliation error, shared by the JSON snapshot and CSV
+ * import flows so both can render the same summary and downloadable report.
+ */
+export interface ImportReconciliationRow {
+  /** 1-based input row number (index + 1 for snapshots). */
+  row: number
+  /** Safe identifier for the row (contract id / label), when available. */
+  identifier: string
+  /** Field that failed validation. */
+  field: string
+  /** Human-readable reason the row was rejected. */
+  reason: string
+  /** Suggested fix for the user. */
+  suggestedFix: string
+}
+
+export interface ImportReconciliationSummary {
+  accepted: number
+  duplicated: number
+  rejected: number
+  errors: ImportReconciliationRow[]
+}
+
+const VALID_NETWORKS = ['mainnet', 'testnet', 'futurenet']
+
+const SECRET_KEY_PATTERN = /(secret|token|password|passwd|api[-_]?key|private[-_]?key|credential)/i
+const SECRET_VALUE_PATTERN = /^(sk|rk|pk)_(live|test)_|^ghp_|^xox[baprs]-|^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\./
+
+/** Masks a value if it looks like secret material; returns it unchanged otherwise. */
+export function maskSecretValue(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  const str = typeof value === 'string' ? value : String(value)
+  if (SECRET_VALUE_PATTERN.test(str)) return '[REDACTED]'
+  return str
+}
+
+/**
+ * Returns a shallow copy of the contract with secret-like fields masked, safe
+ * for inclusion in downloadable reconciliation reports.
+ */
+export function sanitizeContractForReport(
+  contract: StoredContractExport,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(contract)) {
+    if (SECRET_KEY_PATTERN.test(key)) {
+      safe[key] = value === undefined || value === null ? '' : '[REDACTED]'
+    } else if (typeof value === 'string') {
+      safe[key] = maskSecretValue(value)
+    } else {
+      safe[key] = value
+    }
+  }
+  return safe
+}
+
+function safeIdentifier(contract: StoredContractExport): string {
+  const raw = contract.id ?? contract.label ?? contract.contract_id
+  if (raw === undefined || raw === null) return ''
+  return maskSecretValue(raw)
+}
+
+/**
  * Validates that each contract in a snapshot has the minimum required fields.
  * Returns an array of error strings (empty = valid).
  */
 export function validateSnapshotContracts(snapshot: ContractExportSnapshot): string[] {
-  const errors: string[] = []
+  return collectSnapshotReconciliation(snapshot).errors.map(
+    (e) => `Contract at index ${e.row - 1} ${e.reason}`,
+  )
+}
+
+/**
+ * Validates a snapshot and returns structured per-row reconciliation errors
+ * (#783). Duplicate ids/labels are reported as `duplicated` rather than
+ * `rejected`.
+ */
+export function collectSnapshotReconciliation(
+  snapshot: ContractExportSnapshot,
+): ImportReconciliationSummary {
+  const errors: ImportReconciliationRow[] = []
+  const seenIds = new Set<string>()
+  const seenLabels = new Set<string>()
+  let accepted = 0
+  let duplicated = 0
+  let rejected = 0
+
   const requiredKeys: (keyof StoredContractExport)[] = [
     'id',
     'label',
@@ -146,23 +228,86 @@ export function validateSnapshotContracts(snapshot: ContractExportSnapshot): str
     'rules',
     'webhook_url',
   ]
-  const validNetworks = ['mainnet', 'testnet', 'futurenet']
 
   snapshot.contracts.forEach((contract, index) => {
+    const row = index + 1
+    const identifier = safeIdentifier(contract)
+    let rowRejected = false
+
     for (const key of requiredKeys) {
       if (contract[key] === undefined || contract[key] === null) {
-        errors.push(`Contract at index ${index} is missing required field: "${key}"`)
+        rowRejected = true
+        errors.push({
+          row,
+          identifier,
+          field: String(key),
+          reason: `missing required field "${String(key)}"`,
+          suggestedFix: `Provide a value for "${String(key)}"`,
+        })
       }
     }
+
     if (
       contract.network !== undefined &&
-      !validNetworks.includes(contract.network)
+      contract.network !== null &&
+      !VALID_NETWORKS.includes(contract.network)
     ) {
-      errors.push(`Contract at index ${index} has unknown network: "${contract.network}"`)
+      rowRejected = true
+      errors.push({
+        row,
+        identifier,
+        field: 'network',
+        reason: `unknown network "${maskSecretValue(contract.network)}"`,
+        suggestedFix: `Use one of: ${VALID_NETWORKS.join(', ')}`,
+      })
     }
+
+    if (rowRejected) {
+      rejected += 1
+      return
+    }
+
+    const id = String(contract.id)
+    const label = String(contract.label)
+    if (seenIds.has(id)) {
+      duplicated += 1
+      errors.push({
+        row,
+        identifier,
+        field: 'id',
+        reason: `duplicate contract id "${maskSecretValue(id)}"`,
+        suggestedFix: 'Remove the duplicate row or assign a unique id',
+      })
+      return
+    }
+    if (seenLabels.has(label)) {
+      duplicated += 1
+      errors.push({
+        row,
+        identifier,
+        field: 'label',
+        reason: `duplicate contract label "${maskSecretValue(label)}"`,
+        suggestedFix: 'Rename the label so it is unique',
+      })
+      return
+    }
+
+    seenIds.add(id)
+    seenLabels.add(label)
+    accepted += 1
   })
 
-  return errors
+  return { accepted, duplicated, rejected, errors }
+}
+
+/**
+ * Builds downloadable reconciliation report rows for a JSON snapshot import.
+ * Rows match the shared `ImportReconciliationRow` shape used by the CSV flow.
+ */
+export function buildSnapshotReconciliationReport(
+  snapshot: ContractExportSnapshot,
+): ImportReconciliationSummary {
+  return collectSnapshotReconciliation(snapshot)
 }
 
 /**

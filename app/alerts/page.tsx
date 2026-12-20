@@ -10,6 +10,8 @@ import { formatAmountValue } from '@/lib/formatAmount'
 import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { useExplorerPreference } from '@/hooks/useExplorerPreference'
+import { buildTransactionLink } from '@/lib/explorer'
 
 /** Exports the provided alerts as a CSV file download. */
 function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<string, WatchedContract>) {
@@ -46,6 +48,7 @@ function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<strin
 
 export default function GlobalAlertsPage() {
   const { contracts } = useContracts()
+  const { explorer } = useExplorerPreference()
   const [allAlerts, setAllAlerts] = useState<AlertPayload[]>([])
   const [mounted, setMounted] = useState(false)
   const [searchHash, setSearchHash] = useState('')
@@ -238,11 +241,15 @@ export default function GlobalAlertsPage() {
           {filteredAlerts.map((alert) => {
             const contract = contractMap[alert.contract_id]
             const network = alert.network as Network
+            const txLink =
+              buildTransactionLink(explorer, network, alert.transaction_hash) ??
+              alert.explorer_link ??
+              alert.horizon_link ??
+              null
             return (
-              <Link
+              <div
                 key={alert.transaction_hash}
-                href={`/contracts/${contract?.id || alert.contract_id}`}
-                className="block bg-zinc-900 border border-zinc-800 rounded-xl p-5 hover:border-zinc-600 hover:bg-zinc-800/50 transition-colors"
+                className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 hover:border-zinc-600 hover:bg-zinc-800/50 transition-colors"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                   <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -251,14 +258,29 @@ export default function GlobalAlertsPage() {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-medium text-zinc-100 truncate">
+                        <Link
+                          href={`/contracts/${contract?.id || alert.contract_id}`}
+                          className="font-medium text-zinc-100 truncate hover:text-indigo-400 transition-colors"
+                        >
                           {contract?.label || truncateId(alert.contract_id, 12)}
-                        </p>
+                        </Link>
                         <NetworkBadge network={network} />
                       </div>
-                      <p className="text-xs text-zinc-500 truncate font-mono">
-                        {alert.transaction_hash}
-                      </p>
+                      {txLink ? (
+                        <a
+                          href={txLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-zinc-500 hover:text-indigo-400 truncate font-mono transition-colors"
+                          title="View transaction in explorer"
+                        >
+                          {alert.transaction_hash}
+                        </a>
+                      ) : (
+                        <p className="text-xs text-zinc-500 truncate font-mono">
+                          {alert.transaction_hash}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-col sm:items-end sm:flex-row gap-2 w-full sm:w-auto">
@@ -278,7 +300,7 @@ export default function GlobalAlertsPage() {
                     </div>
                   </div>
                 </div>
-              </Link>
+              </div>
             )
           })}
         </div>
@@ -296,5 +318,4 @@ function loadAllAlerts(): AlertPayload[] {
   } catch {
     return []
   }
-}
 }

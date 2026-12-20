@@ -8,6 +8,7 @@ import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
 import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
+import { buildCsv } from '@/lib/csv'
 import { useContractListState } from '@/hooks/useContractListState'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
@@ -190,6 +191,26 @@ export default function ContractsPage() {
     setAllContracts(getContracts())
   }
 
+  // Downloads the per-row reconciliation report for the last CSV import (#783).
+  // Rows are serialized through the shared CSV builder so escaping matches the export paths.
+  const handleDownloadImportErrors = () => {
+    if (!importResult) return
+    const rows = importResult.errors.map((err) => [
+      err.line > 0 ? String(err.line) : '',
+      err.field ?? '',
+      err.message,
+      err.suggestion ?? '',
+    ])
+    const csv = buildCsv(['row', 'field', 'reason', 'suggested_fix'], rows)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'txwatch-import-errors.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   if (!mounted) return null
 
   const hasAnyContracts = allContracts.length > 0
@@ -293,24 +314,41 @@ export default function ContractsPage() {
       {importResult && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-sm">
           <div className="flex items-start justify-between gap-3">
-            <p className="font-medium text-zinc-100">
-              {importResult.imported} contracts imported, {importResult.skipped} skipped
-            </p>
-            <button
-              type="button"
-              onClick={() => setImportResult(null)}
-              className="text-zinc-500 hover:text-zinc-300"
-              aria-label="Dismiss import summary"
-            >
-              ✕
-            </button>
+            <div>
+              <p className="font-medium text-zinc-100">Import reconciliation</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                {importResult.imported} accepted · {importResult.duplicated ?? 0} duplicated ·{' '}
+                {importResult.errors.length} rejected
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {importResult.errors.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDownloadImportErrors}
+                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
+                >
+                  Download errors
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setImportResult(null)}
+                className="text-zinc-500 hover:text-zinc-300"
+                aria-label="Dismiss import summary"
+              >
+                ✕
+              </button>
+            </div>
           </div>
           {importResult.errors.length > 0 && (
             <ul className="mt-2 space-y-1 text-xs text-red-400">
               {importResult.errors.map((err, i) => (
                 <li key={i}>
-                  {err.line > 0 ? `Line ${err.line}: ` : ''}
+                  {err.line > 0 ? `Row ${err.line}: ` : ''}
+                  {err.field ? `${err.field} — ` : ''}
                   {err.message}
+                  {err.suggestion ? ` (fix: ${err.suggestion})` : ''}
                 </li>
               ))}
             </ul>

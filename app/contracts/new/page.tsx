@@ -17,6 +17,11 @@ import { saveContract, getContracts } from '@/lib/storage'
 import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
+import {
+  buildImportReportCsv,
+  buildImportReportSummary,
+  type ImportReportRow,
+} from '@/lib/contractImportReport'
 import { sendTestWebhook } from '@/lib/api'
 import { useContracts } from '@/hooks/useContracts'
 import { useFreighterConnection } from '@/hooks/useFreighterConnection'
@@ -73,6 +78,20 @@ interface ImportSummary {
 
 const VALID_NETWORKS: Network[] = ['testnet', 'mainnet', 'futurenet']
 const CSV_HEADER = ['contract_id', 'label', 'network', 'webhook_url']
+
+/** Fields that must never be echoed back in a downloadable report. */
+const SECRET_LIKE_FIELD_PATTERN = /(secret|token|password|passwd|api[_-]?key|private[_-]?key|authorization|signature)/i
+
+function maskSecretLikeValue(value: string): string {
+  if (!value) return value
+  if (value.length <= 4) return '***'
+  return `${value.slice(0, 2)}***${value.slice(-2)}`
+}
+
+function sanitizeReportValue(field: string, value: string): string {
+  if (SECRET_LIKE_FIELD_PATTERN.test(field)) return maskSecretLikeValue(value)
+  return value
+}
 
 interface ConfirmDialogProps {
   open: boolean
@@ -196,6 +215,7 @@ export default function NewContractPage() {
   const [saved, setSaved] = useState(false)
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
+  const [importReportRows, setImportReportRows] = useState<ImportReportRow[]>([])
   const [importing, setImporting] = useState(false)
   const testAbortRef = useRef<AbortController | null>(null)
   const contractCheckSeqRef = useRef(0)
@@ -588,7 +608,22 @@ export default function NewContractPage() {
 
   function handleImportClick() {
     setImportSummary(null)
+    setImportReportRows([])
     fileInputRef.current?.click()
+  }
+
+  function handleDownloadImportReport() {
+    if (importReportRows.length === 0) return
+    const csv = buildImportReportCsv(importReportRows)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `contract-import-report-${Date.now()}.csv`
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+    URL.revokeObjectURL(url)
   }
 
   async function handleCsvFile(file: File) {
@@ -598,15 +633,26 @@ export default function NewContractPage() {
     }
     setImporting(true)
     setImportSummary(null)
+    setImportReportRows([])
     try {
       const text = await file.text()
       const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
       const rowErrors: ImportRowError[] = []
+      const reportRows: ImportReportRow[] = []
       let imported = 0
       let skipped = 0
 
       if (lines.length === 0) {
         setImportSummary({ imported: 0, skipped: 0, errors: [{ line: 0, message: 'CSV file is empty' }] })
+        setImportReportRows([
+          {
+            row: 0,
+            identifier: '',
+            field: 'file',
+            reason: 'CSV file is empty',
+            suggestedFix: 'Provide a CSV file with a header row and at least one contract row',
+          },
+        ])
         return
       }
 
@@ -633,22 +679,86 @@ export default function NewContractPage() {
         const rowWebhookUrl = get('webhook_url')
 
         const rowIssues: string[] = []
-        if (!rowContractId) rowIssues.push('contract_id is required')
-        else if (!isValidContractId(rowContractId)) rowIssues.push('invalid contract_id')
-        if (!rowLabel) rowIssues.push('label is required')
-        if (!rowNetwork) rowIssues.push('network is required')
-        else if (!VALID_NETWORKS.includes(rowNetwork as Network)) rowIssues.push(`invalid network "${rowNetwork}"`)
-        if (!rowWebhookUrl) rowIssues.push('webhook_url is required')
-        else if (!isValidUrl(rowWebhookUrl)) rowIssues.push('invalid webhook_url')
+        const rowReportIssues: Array<{ field: string; reason: string; suggestedFix: string }> = []
+        if (!rowContractId) {
+          rowIssues.push('contract_id is required')
+          rowReportIssues.push({
+            field: 'contract_id',
+            reason: 'contract_id is required',
+            suggestedFix: 'Provide a Soroban contract address starting with C (56 chars)',
+          })
+        } else if (!isValidContractId(rowContractId)) {
+          rowIssues.push('invalid contract_id')
+          rowReportIssues.push({
+            field: 'contract_id',
+            reason: 'invalid contract_id',
+            suggestedFix: 'Use a valid Soroban contract address starting with C (56 chars)',
+          })
+        }
+        if (!rowLabel) {
+          rowIssues.push('label is required')
+          rowReportIssues.push({
+            field: 'label',
+            reason: 'label is required',
+            suggestedFix: 'Add a short human-readable label for the contract',
+          })
+        }
+        if (!rowNetwork) {
+          rowIssues.push('network is required')
+          rowReportIssues.push({
+            field: 'network',
+            reason: 'network is required',
+            suggestedFix: `Use one of: ${VALID_NETWORKS.join(', ')}`,
+          })
+        } else if (!VALID_NETWORKS.includes(rowNetwork as Network)) {
+          rowIssues.push(`invalid network "${rowNetwork}"`)
+          rowReportIssues.push({
+            field: 'network',
+            reason: `invalid network "${rowNetwork}"`,
+            suggestedFix: `Use one of: ${VALID_NETWORKS.join(', ')}`,
+          })
+        }
+        if (!rowWebhookUrl) {
+          rowIssues.push('webhook_url is required')
+          rowReportIssues.push({
+            field: 'webhook_url',
+            reason: 'webhook_url is required',
+            suggestedFix: 'Provide an http(s) webhook URL',
+          })
+        } else if (!isValidUrl(rowWebhookUrl)) {
+          rowIssues.push('invalid webhook_url')
+          rowReportIssues.push({
+            field: 'webhook_url',
+            reason: 'invalid webhook_url',
+            suggestedFix: 'Use a valid http:// or https:// URL',
+          })
+        }
 
         if (rowIssues.length === 0) {
           const key = `${rowContractId}:${rowNetwork}`
-          if (seen.has(key)) rowIssues.push('duplicate contract already registered')
+          if (seen.has(key)) {
+            rowIssues.push('duplicate contract already registered')
+            rowReportIssues.push({
+              field: 'contract_id',
+              reason: 'duplicate contract already registered',
+              suggestedFix: 'Remove the duplicate row or change the network',
+            })
+          }
         }
 
         if (rowIssues.length > 0) {
           skipped++
           rowErrors.push({ line: lineNumber, message: rowIssues.join('; ') })
+          const identifier = sanitizeReportValue('contract_id', rowContractId || rowLabel)
+          rowReportIssues.forEach((issue) => {
+            reportRows.push({
+              row: lineNumber,
+              identifier,
+              field: issue.field,
+              reason: sanitizeReportValue(issue.field, issue.reason),
+              suggestedFix: issue.suggestedFix,
+            })
+          })
           return
         }
 
@@ -668,6 +778,7 @@ export default function NewContractPage() {
       })
 
       setImportSummary({ imported, skipped, errors: rowErrors })
+      setImportReportRows(reportRows)
       // Shared with the contracts list page so both entry points apply the
       // same validation and duplicate detection (issue #559).
       const result = importContractsFromCsv(text)
@@ -678,11 +789,21 @@ export default function NewContractPage() {
         type: skipped > 0 ? 'error' : 'success',
       })
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to read CSV file'
       setImportSummary({
         imported: 0,
         skipped: 0,
-        errors: [{ line: 0, message: err instanceof Error ? err.message : 'Failed to read CSV file' }],
+        errors: [{ line: 0, message }],
       })
+      setImportReportRows([
+        {
+          row: 0,
+          identifier: '',
+          field: 'file',
+          reason: message,
+          suggestedFix: 'Check the file encoding and CSV formatting, then re-import',
+        },
+      ])
     } finally {
       setImporting(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -744,9 +865,21 @@ export default function NewContractPage() {
 
       {importSummary && (
         <div className="rounded-lg border border-zinc-700 bg-zinc-900 p-4 space-y-2">
-          <p className="text-sm text-zinc-200">
-            {importSummary.imported} contract{importSummary.imported === 1 ? '' : 's'} imported, {importSummary.skipped} skipped
-          </p>
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-sm text-zinc-200">
+              {buildImportReportSummary(importSummary.imported, importSummary.skipped, importSummary.errors.length)}
+            </p>
+            {importReportRows.length > 0 && (
+              <Button
+                onClick={handleDownloadImportReport}
+                variant="secondary"
+                size="sm"
+                className="whitespace-nowrap"
+              >
+                Download errors
+              </Button>
+            )}
+          </div>
           {importSummary.errors.length > 0 && (
             <ul className="space-y-1">
               {importSummary.errors.map((error, index) => (

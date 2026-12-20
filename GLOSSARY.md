@@ -45,6 +45,12 @@ A log of all webhook deliveries and alert events for a registered contract. Show
 **Delivery History**
 A record of webhook POST attempts to the registered endpoint, including HTTP status codes, response times, and retry attempts.
 
+**Contract Expiry Banner**
+A warning banner shown on a registered contract when its instance live-until ledger sequence (`instanceLiveUntilLedgerSeq`) is known, indicating the contract's storage may be archived once that ledger is passed. The banner displays the remaining-ledger estimate (the difference between the current ledger and the instance live-until ledger) and offers two actions: a **view-contract link** that navigates to the contract detail page (where TTL context and history live), and a **copy-snippet button** that copies a ready-to-run renewal snippet to the clipboard. Contracts without expiry data do not show the banner.
+
+**Renewal Snippet**
+The command/API call template copied from the contract expiry banner to help operators prepare a TTL renewal outside the dashboard. The snippet contains two placeholders that are resolved before copying: `{{contractId}}` (replaced with the registered contract's Contract ID) and `{{network}}` (replaced with the network the contract is registered on, e.g. `mainnet`, `testnet`, or `futurenet`). It also includes the remaining-ledger estimate already computed for the banner, and never contains secret material such as signing keys or API tokens.
+
 ## Development Terms
 
 **localStorage**
