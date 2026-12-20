@@ -85,6 +85,10 @@ export interface WatchedContract {
   fallback_webhook_url?: string
   /** When `false`, monitoring is paused for this contract (webhook alerts are not sent). Defaults to `true`/enabled when absent. */
   enabled?: boolean
+  /** Outcome of the most recent user-triggered webhook test. Absent when never tested. */
+  lastWebhookTestStatus?: 'ok' | 'failed'
+  /** Unix timestamp (ms) of the most recent user-triggered webhook test. Absent when never tested. */
+  lastWebhookTestAt?: number
 }
 
 export type DeliveryStatus = 'delivered' | 'retrying' | 'failed'

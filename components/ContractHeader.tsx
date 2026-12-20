@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { WatchedContract } from '@/types'
 import { truncateId, explorerContractUrl } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
+import WebhookHealthBadge from '@/components/WebhookHealthBadge'
 import CopyButton from '@/components/CopyButton'
 import ContractQrModal from '@/components/ContractQrModal'
 
@@ -52,6 +53,7 @@ export default function ContractHeader({
           </button>
           <h1 className="text-2xl font-bold text-zinc-100">{contract.label}</h1>
           <NetworkBadge network={contract.network} />
+          <WebhookHealthBadge contract={contract} />
         </div>
         <div className="flex items-center gap-2">
           <a

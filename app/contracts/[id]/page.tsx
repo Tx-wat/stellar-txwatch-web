@@ -24,6 +24,7 @@ import {
 } from '@/lib/stellar'
 import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { sendTestWebhook } from '@/lib/api'
+import { saveWebhookTestOutcome } from '@/lib/storage'
 import { useEffect, useState, useMemo, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule } from '@/types'
@@ -388,6 +389,9 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       const elapsed = Math.round(performance.now() - start)
       setTestLatency(elapsed)
       setTestStatusCode(status)
+      const outcome = ok ? 'ok' : 'failed'
+      const updated = saveWebhookTestOutcome(contract.id, outcome, Date.now())
+      if (updated) setContract(updated)
       if (ok) {
         setTestStatus('ok')
         addToast('Test webhook delivered successfully', 'success')
@@ -402,6 +406,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       setTestLatency(elapsed)
       setTestStatus('error')
       setTestError(err instanceof Error ? err.message : 'Request failed')
+      const updated = saveWebhookTestOutcome(contract.id, 'failed', Date.now())
+      if (updated) setContract(updated)
       addToast(`Test webhook failed: ${err instanceof Error ? err.message : 'Request failed'}`, 'error')
     }
   }

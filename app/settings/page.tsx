@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/lib/storage'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
@@ -9,32 +8,67 @@ import Toast from '@/components/Toast'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
-/** Ping the configured backend's health endpoint with the current API key. */
-async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL
-  if (!baseUrl) return { ok: false, message: 'NEXT_PUBLIC_API_URL is not configured' }
+const DOCS_STRATEGY_PATH = '/docs/MOCK_API_STRATEGY.md'
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const apiKey = getApiKey()
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
+/** Mask a stored credential so no secret material is ever rendered. */
+function maskCredential(key: string): string {
+  if (key.length <= 8) return '•'.repeat(key.length)
+  return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
+}
 
-  try {
-    let res = await fetch(`${baseUrl.replace(/\/$/, '')}/health`, { headers, signal })
-    if (res.status === 404) {
-      res = await fetch(baseUrl.replace(/\/$/, ''), { headers, signal })
-    }
+interface DataSourceState {
+  apiConfigured: boolean
+  hasKey: boolean
+}
+
+/** Derive the human-readable description of the active data source. */
+function describeDataSource({ apiConfigured, hasKey }: DataSourceState): {
+  title: string
+  description: string
+  syncScope: string
+  settingsNote: string
+} {
+  if (apiConfigured && hasKey) {
     return {
-      ok: res.ok,
-      message: res.ok
-        ? `Connected (${res.status})`
-        : `Server returned ${res.status}`,
+      title: 'Backend API mode — authenticated',
+      description:
+        'Requests are sent to your configured txwatch-core API URL and authenticated with your stored API key.',
+      syncScope:
+        'Alerts, contracts and watchlists are shared with the backend and stay in sync across machines that use the same API URL and key.',
+      settingsNote:
+        'API key, explorer preference, sound and push notification settings all apply in this mode.',
     }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err
+  }
+  if (apiConfigured && !hasKey) {
     return {
-      ok: false,
-      message: `Connection failed: ${err instanceof Error ? err.message : String(err)}`,
+      title: 'Backend API mode — no API key',
+      description:
+        'A backend API URL is configured, but no API key is stored in this browser. Requests will be sent unauthenticated and may be rejected.',
+      syncScope:
+        'Data is read from the backend, but writes may fail until you save an API key below.',
+      settingsNote:
+        'Explorer preference, sound and push notification settings apply; add an API key to authenticate requests.',
     }
+  }
+  if (!apiConfigured && hasKey) {
+    return {
+      title: 'Local mode — API key stored but unused',
+      description:
+        'NEXT_PUBLIC_API_URL is not set, so the app runs in local/mock mode. Your stored API key is kept in this browser but is not sent anywhere.',
+      syncScope:
+        'All data lives in this browser\u2019s localStorage only. It is not shared with other machines or browsers.',
+      settingsNote:
+        'Explorer preference, sound and push notification settings apply locally; the API key has no effect until API mode is enabled.',
+    }
+  }
+  return {
+    title: 'Local mode — localStorage only',
+    description:
+      'NEXT_PUBLIC_API_URL is not set and no API key is stored. The app runs entirely in local/mock mode with sample data.',
+    syncScope:
+      'All data lives in this browser\u2019s localStorage only. It is not shared with other machines or browsers.',
+    settingsNote:
+      'Explorer preference, sound and push notification settings apply locally.',
   }
 }
 
@@ -52,8 +86,12 @@ export default function SettingsPage() {
   const testAbortRef = useRef<AbortController | null>(null)
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
 
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
+  const hasKey = apiKey.length > 0
+  const dataSource = describeDataSource({ apiConfigured, hasKey })
 
   // Hydrate stored key and settings on client mount
   useEffect(() => {
@@ -64,6 +102,8 @@ export default function SettingsPage() {
     }
     const settings = getSettings()
     setExplorerState(settings.explorer)
+    setSoundEnabled(!!settings.soundNotification)
+    setPushEnabled(!!settings.pushNotification)
     setMounted(true)
   }, [])
 
@@ -71,8 +111,7 @@ export default function SettingsPage() {
   useEffect(() => () => testAbortRef.current?.abort(), [])
 
   function maskKey(key: string): string {
-    if (key.length <= 8) return '•'.repeat(key.length)
-    return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
+    return maskCredential(key)
   }
 
   function handleSave() {
@@ -157,6 +196,82 @@ export default function SettingsPage() {
             ? '✓ Backend API mode active — requests will be authenticated with your API key.'
             : '⚠ NEXT_PUBLIC_API_URL is not set. The app is running in local/mock mode. Set NEXT_PUBLIC_API_URL in .env.local to use the backend.'}
         </div>
+
+        {/* Data Source Explanation panel */}
+        <section
+          aria-label="Data source explanation"
+          data-testid="data-source-panel"
+          data-api-configured={apiConfigured ? 'true' : 'false'}
+          data-key-present={hasKey ? 'true' : 'false'}
+          className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4"
+        >
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Data Source</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Where txwatch reads and stores your data, and which settings apply.
+            </p>
+          </div>
+
+          <div className={`rounded-lg border px-4 py-3 ${
+            apiConfigured
+              ? 'bg-emerald-500/10 border-emerald-500/20'
+              : 'bg-amber-500/10 border-amber-500/20'
+          }`}>
+            <p className={`text-sm font-medium ${apiConfigured ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {dataSource.title}
+            </p>
+            <p className="text-sm text-zinc-300 mt-1">{dataSource.description}</p>
+          </div>
+
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+              <dt className="text-xs uppercase tracking-wide text-zinc-500">API base URL</dt>
+              <dd className="mt-1 text-zinc-200" data-testid="data-source-api-url">
+                {apiConfigured ? 'Configured (NEXT_PUBLIC_API_URL set)' : 'Not configured'}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+              <dt className="text-xs uppercase tracking-wide text-zinc-500">Credential</dt>
+              <dd className="mt-1 font-mono text-zinc-200" data-testid="data-source-credential">
+                {hasKey ? maskCredential(apiKey) : 'No API key stored'}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="space-y-2 text-sm text-zinc-400">
+            <p>
+              <span className="text-zinc-300 font-medium">Sync scope: </span>
+              {dataSource.syncScope}
+            </p>
+            <p>
+              <span className="text-zinc-300 font-medium">Settings in this mode: </span>
+              {dataSource.settingsNote}
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm text-zinc-400 space-y-1.5">
+            <p className="text-zinc-300 font-medium">Enabling API mode</p>
+            <ol className="list-decimal list-inside space-y-1">
+              <li>
+                Set <code className="text-zinc-300 font-mono">NEXT_PUBLIC_API_URL</code> in{' '}
+                <code className="text-zinc-300 font-mono">.env.local</code> to your txwatch-core backend URL and restart the app.
+              </li>
+              <li>Enter your API key in the API Key card below and click Save Key.</li>
+              <li>Use Test Connection to verify the backend is reachable with that key.</li>
+            </ol>
+          </div>
+
+          <p className="text-sm text-zinc-400">
+            Learn more in the{' '}
+            <a
+              href={DOCS_STRATEGY_PATH}
+              className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+            >
+              mock vs. real API strategy docs
+            </a>
+            .
+          </p>
+        </section>
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">

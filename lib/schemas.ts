@@ -55,6 +55,8 @@ export const WatchedContractSchema = z
     enabled: z.boolean().optional().default(true),
     group: z.string().optional(),
     notes: z.string().max(1000).optional(),
+    lastWebhookTestStatus: z.enum(['ok', 'failed']).optional(),
+    lastWebhookTestAt: z.number().optional(),
   })
   .passthrough()
 export const WatchedContractSchema = z.object({
@@ -71,6 +73,8 @@ export const WatchedContractSchema = z.object({
   enabled: z.boolean().optional(),
   group: z.string().optional(),
   notes: z.string().max(MAX_NOTES_LENGTH).optional(),
+  lastWebhookTestStatus: z.enum(['ok', 'failed']).optional(),
+  lastWebhookTestAt: z.number().optional(),
 })
 
 export const AlertPayloadSchema = z

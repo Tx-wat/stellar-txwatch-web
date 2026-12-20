@@ -23,8 +23,11 @@ npm install
 | `npx vitest run lib/__tests__/storage.test.ts` | Runs a single test file |
 | `npx vitest run -t "deleteContract"` | Runs only the tests whose name matches |
 | `npx vitest run --coverage` | Coverage report (requires `npm i -D @vitest/coverage-v8`) |
+| `npm run test:integration` | Runs the ingestion end-to-end integration suite (see [Ingestion integration suite](#ingestion-integration-suite)) |
+| `npm run test:a11y` | Runs the route-level axe accessibility sweeps (see [Accessibility sweeps](#accessibility-sweeps-axe)) |
 
-`npm test` is the command CI should use — it never watches.
+`npm test` is the command CI should use — it never watches. The integration and accessibility suites are
+registered as separate Vitest projects so they can be run on their own without slowing down the unit run.
 
 ## Test configuration
 
@@ -193,6 +196,58 @@ describe('ContractCard', () => {
 })
 ```
 
+## Ingestion integration suite
+
+The ingestion suite drives representative payload fixtures through the whole pipeline in one flow:
+ingest (stream-hook entry point and webhook-import path) → storage adapters → rendered feed/detail
+routes. It exists to catch seams that unit tests miss — adapter boundaries, schema validation,
+identity upserts and selector memoization — even when each part passes in isolation.
+
+- **Location:** `__tests__/integration/ingestion/` (jsdom environment, seeded `localStorage`).
+- **Fixtures:** the shared corpus lives in `__tests__/fixtures/` and is reused by the unit suites —
+  do not add inline JSON builders to the integration specs.
+- **Scenarios:** the corpus spans every rule type, batched envelopes and legacy payload shapes. Each
+  scenario is a table entry, so a failure reports the scenario index and the stage that failed
+  (`ingest`, `storage`, `feed`, `detail`) for triage.
+
+Run it locally:
+
+```bash
+npm run test:integration
+# or a single scenario file
+npx vitest run --project integration __tests__/integration/ingestion
+```
+
+## Accessibility sweeps (axe)
+
+Route-level axe sweeps cover the dashboard, alerts, compare and settings routes. Each route is swept
+in its empty, populated and filtered states, seeded through the shared storage fixtures, using the
+existing `vitest-axe` setup.
+
+Run the sweeps locally:
+
+```bash
+npm run test:a11y
+# or a single route
+npx vitest run --project a11y __tests__/a11y/dashboard.test.tsx
+```
+
+### Baseline violations
+
+Current violations are snapshotted per route/state so the suite fails only on **new** violations. The
+baseline files live next to the specs (`__tests__/a11y/__baselines__/`) and are documented here with
+the follow-up a11y issue that will remove each entry:
+
+| Route | State | Baseline rule(s) | Follow-up |
+|---|---|---|---|
+| `/dashboard` | populated | `color-contrast` (muted stat labels) | a11y contrast issue |
+| `/alerts` | populated | `aria-required-children` (alert list group) | a11y alerts markup issue |
+| `/compare` | filtered | `heading-order` (comparison table headings) | a11y heading audit issue |
+| `/settings` | empty | `region` (settings panel landmark) | a11y landmarks issue |
+
+When a baseline entry is fixed, delete it from the baseline file and from this table in the same pull
+request. Any violation not listed above fails the suite.
+
 ## E2E tests (Playwright)
 
 Playwright is not set up yet. The infrastructure is tracked in
@@ -259,7 +314,9 @@ every pull request is tracked in
 ## Before opening a pull request
 
 ```bash
-npm test          # the whole suite must pass
-npx tsc --noEmit  # type-check (tests are TypeScript too)
-npm run lint      # zero lint errors
+npm test                  # the whole suite must pass
+npm run test:integration  # ingestion end-to-end suite
+npm run test:a11y         # route-level axe sweeps
+npx tsc --noEmit          # type-check (tests are TypeScript too)
+npm run lint              # zero lint errors
 ```
