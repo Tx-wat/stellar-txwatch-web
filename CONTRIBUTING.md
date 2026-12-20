@@ -66,3 +66,8 @@ If your change introduces or reverses an architectural decision, add a new ADR f
 - All pages must be mobile responsive and dark-mode compatible
 - Run `npm run build` before opening a PR - zero lint errors required
 - Add a changelog entry under the `[Unreleased]` section in `CHANGELOG.md` for notable user-facing changes or new features
+
+## Docs and release notes
+
+- **Doc accuracy (deploy/setup):** when changing deployment or setup docs, verify every command and file/path reference against the current tree. Do not leave unannotated references to absent artefacts; mark aspirational items with a tracking-issue link and expected shape.
+- **Release notes:** when cutting or reviewing release notes, call out doc-only changes that affect setup/deploy steps and record the verification commands that were run.
