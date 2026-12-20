@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { getDailyAlertCounts, addAlert } from '../storage'
+import { getDailyAlertCounts, getHourlyAlertCounts, addAlert } from '../storage'
 import { AlertPayload } from '@/types'
 
 // LocalStorage shim for node environment
@@ -104,5 +104,82 @@ describe('getDailyAlertCounts (issue #252)', () => {
     const counts = getDailyAlertCounts([], 30)
     expect(counts).toHaveLength(30)
     expect(counts.reduce((sum, d) => sum + d.count, 0)).toBe(0)
+  })
+})
+
+describe('getHourlyAlertCounts (issue #787)', () => {
+  const HOUR = 60 * 60 * 1000
+
+  beforeEach(() => {
+    localStorageMock.clear()
+  })
+
+  it('returns the requested number of trailing hour buckets', () => {
+    const counts = getHourlyAlertCounts('C_HEATMAP_TEST', 24)
+    expect(counts).toHaveLength(24)
+    expect(counts.every((c) => c.count === 0)).toBe(true)
+  })
+
+  it('supports custom hour ranges', () => {
+    expect(getHourlyAlertCounts('C_HEATMAP_TEST', 48)).toHaveLength(48)
+    expect(getHourlyAlertCounts('C_HEATMAP_TEST', 6)).toHaveLength(6)
+  })
+
+  it('buckets alerts by UTC hour', () => {
+    const now = Date.now()
+    const currentHourStart = Math.floor(now / HOUR) * HOUR
+    const twoHoursAgo = currentHourStart - 2 * HOUR
+
+    const alerts: AlertPayload[] = [
+      makeAlert({ timestamp: currentHourStart + 1000 }),
+      makeAlert({ timestamp: currentHourStart + 2000 }),
+      makeAlert({ timestamp: twoHoursAgo + 500 }),
+    ]
+
+    const counts = getHourlyAlertCounts(alerts, 24)
+    expect(counts).toHaveLength(24)
+    // most recent bucket is the current hour
+    expect(counts[23].count).toBe(2)
+    // two hours ago is at index 21
+    expect(counts[21].count).toBe(1)
+    // all other buckets are empty
+    expect(counts.reduce((sum, b) => sum + b.count, 0)).toBe(3)
+  })
+
+  it('handles empty alerts array gracefully', () => {
+    const counts = getHourlyAlertCounts([], 24)
+    expect(counts).toHaveLength(24)
+    expect(counts.reduce((sum, b) => sum + b.count, 0)).toBe(0)
+  })
+
+  it('produces correct counts for fixtures spanning a DST change', () => {
+    // US spring-forward: 2024-03-10 02:00 local (07:00 UTC) — UTC buckets stay contiguous
+    const springForward = Date.UTC(2024, 2, 10, 7, 0, 0)
+    const springAlerts: AlertPayload[] = [
+      makeAlert({ timestamp: springForward - 2 * HOUR }),
+      makeAlert({ timestamp: springForward - HOUR }),
+      makeAlert({ timestamp: springForward }),
+      makeAlert({ timestamp: springForward + HOUR }),
+    ]
+    const springCounts = getHourlyAlertCounts(springAlerts, 24, springForward + HOUR)
+    expect(springCounts).toHaveLength(24)
+    expect(springCounts[23].count).toBe(1)
+    expect(springCounts[22].count).toBe(1)
+    expect(springCounts[21].count).toBe(1)
+    expect(springCounts[20].count).toBe(1)
+    expect(springCounts.reduce((sum, b) => sum + b.count, 0)).toBe(4)
+
+    // US fall-back: 2024-11-03 02:00 local (06:00 UTC) — repeated hour still maps to one UTC bucket
+    const fallBack = Date.UTC(2024, 10, 3, 6, 0, 0)
+    const fallAlerts: AlertPayload[] = [
+      makeAlert({ timestamp: fallBack - HOUR }),
+      makeAlert({ timestamp: fallBack }),
+      makeAlert({ timestamp: fallBack + 30 * 60 * 1000 }),
+    ]
+    const fallCounts = getHourlyAlertCounts(fallAlerts, 24, fallBack + HOUR)
+    expect(fallCounts).toHaveLength(24)
+    expect(fallCounts[23].count).toBe(2)
+    expect(fallCounts[22].count).toBe(1)
+    expect(fallCounts.reduce((sum, b) => sum + b.count, 0)).toBe(3)
   })
 })

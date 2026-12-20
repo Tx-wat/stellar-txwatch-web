@@ -434,10 +434,8 @@ export function saveContract(contract: WatchedContract): void {
   }
   if (typeof withExtras.notes === 'string') {
     updated.notes = withExtras.notes.slice(0, MAX_NOTES_LENGTH)
-  const updated: WatchedContract = {
-    ...contract,
-    notes: normalizeNotes(contract.notes),
-    updated_at: Date.now(),
+  } else {
+    updated.notes = normalizeNotes(contract.notes)
   }
   save(CONTRACTS_KEY, [...contracts, updated])
   notify(CONTRACTS_KEY)
@@ -528,6 +526,21 @@ export function getAlerts(contractId?: string): AlertPayload[] {
 export function getAlerts(contractId: string): AlertPayload[] {
   return load(ALERTS_KEY, AlertPayloadSchema).filter(
     (a) => a.contract_id === contractId
+  )
+}
+
+/**
+ * Query alert history for a contract scoped to a specific network context.
+ *
+ * Alerts retain their `network` field, so history recorded before a contract's
+ * network was changed remains queryable by the prior network.
+ */
+export function getAlertsByContractAndNetwork(
+  contractId: string,
+  network: Network | string
+): AlertPayload[] {
+  return load(ALERTS_KEY, AlertPayloadSchema).filter(
+    (a) => a.contract_id === contractId && a.network === network
   )
 }
 function deterministicSuffix(contractId: string, sequence: number): string {
@@ -658,6 +671,70 @@ export function getDailyAlertCounts(
 }
 
 export const getAlertCountsByDay = getDailyAlertCounts
+
+export interface HourlyAlertCount {
+  /** UTC hour bucket key, e.g. "2024-01-15T13" (ISO hour, no minutes). */
+  bucket: string
+  /** Alias of `bucket` for consumers that expect a `date` field. */
+  date: string
+  count: number
+}
+
+/** Formats a Date as a UTC hour key "YYYY-MM-DDTHH". */
+function formatHourKey(d: Date): string {
+  const hour = String(d.getUTCHours()).padStart(2, '0')
+  return `${formatDateKey(d)}T${hour}`
+}
+
+/**
+ * Returns `hours` consecutive UTC hour buckets (oldest first) with alert counts.
+ *
+ * All arithmetic uses UTC so the result is DST-safe: a bucket labelled
+ * "2024-01-15T13" always covers 2024-01-15T13:00:00Z – 2024-01-15T13:59:59.999Z.
+ * The final bucket is the current UTC hour.
+ */
+export function getHourlyAlertCounts(
+  contractIdOrAlerts: string | AlertPayload[],
+  hours = 24
+): HourlyAlertCount[] {
+  const alerts = typeof contractIdOrAlerts === 'string'
+    ? getAlerts(contractIdOrAlerts)
+    : (contractIdOrAlerts ?? [])
+
+  const countMap: Record<string, number> = {}
+  for (const alert of alerts) {
+    if (alert && alert.timestamp) {
+      const key = formatHourKey(new Date(alert.timestamp))
+      countMap[key] = (countMap[key] ?? 0) + 1
+    }
+  }
+
+  const result: HourlyAlertCount[] = []
+  const nowUtc = new Date()
+  const currentHourUtc = new Date(
+    Date.UTC(
+      nowUtc.getUTCFullYear(),
+      nowUtc.getUTCMonth(),
+      nowUtc.getUTCDate(),
+      nowUtc.getUTCHours()
+    )
+  )
+
+  for (let i = hours - 1; i >= 0; i--) {
+    const d = new Date(currentHourUtc)
+    d.setUTCHours(d.getUTCHours() - i)
+    const key = formatHourKey(d)
+    result.push({
+      bucket: key,
+      date: key,
+      count: countMap[key] ?? 0,
+    })
+  }
+
+  return result
+}
+
+export const getAlertCountsByHour = getHourlyAlertCounts
 
 export function onAlertsChange(callback: () => void): () => void {
   return onStorageKeyChange(ALERTS_KEY, callback)
