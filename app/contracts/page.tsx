@@ -4,8 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
-import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
+import { getContracts, deleteContracts, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
@@ -89,8 +88,14 @@ export default function ContractsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
-  const { recentIds } = useRecentlyViewed()
+  const {
+    recentIds,
+    pinnedIds,
+    pinEntry,
+    unpinEntry,
+    clearRecent,
+  } = useRecentlyViewed()
+  const [confirmClearRecent, setConfirmClearRecent] = useState(false)
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
     total: list.sorted.length,
@@ -200,6 +205,7 @@ export default function ContractsPage() {
 
   const renderCard = (contract: WatchedContract) => {
     const selected = list.selectedIds.includes(contract.id)
+    const matchScopes = list.matchScopes?.[contract.id] ?? []
     if (displayMode === 'list') {
       return (
         <div key={contract.id} className="relative flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-zinc-600 transition-colors">
@@ -239,6 +245,7 @@ export default function ContractsPage() {
           lastAlertTime={lastAlertTimes[contract.contract_id]}
           highlight={highlightedId === contract.id}
           searchQuery={list.search}
+          matchScopes={matchScopes}
         />
         <input
           type="checkbox"
@@ -329,31 +336,111 @@ export default function ContractsPage() {
         />
       )}
 
-      {/* Recently Viewed section — shown when there are contracts and the user
-          has visited at least one detail page this session */}
-      {hasAnyContracts && recentIds.length > 0 && !list.search && list.networkFilter === 'all' && (() => {
-        const recentContracts = recentIds
+      {/* Pinned + Recently Viewed sections — shown when there are contracts and the
+          user has pinned or visited at least one detail page this session */}
+      {hasAnyContracts && (pinnedIds.length > 0 || recentIds.length > 0) && !list.search && list.networkFilter === 'all' && (() => {
+        const pinnedContracts = pinnedIds
           .map((id) => allContracts.find((c) => c.id === id))
           .filter((c): c is WatchedContract => c !== undefined)
-        if (recentContracts.length === 0) return null
+        const pinnedSet = new Set(pinnedContracts.map((c) => c.id))
+        const recentContracts = recentIds
+          .map((id) => allContracts.find((c) => c.id === id))
+          .filter((c): c is WatchedContract => c !== undefined && !pinnedSet.has(c.id))
+        if (pinnedContracts.length === 0 && recentContracts.length === 0) return null
         return (
-          <section aria-label="Recently viewed contracts">
-            <h2 className="text-sm font-medium text-zinc-500 mb-3 flex items-center gap-2">
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              Recently Viewed
-            </h2>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {recentContracts.map((contract) => (
-                <ContractCard
-                  key={contract.id}
-                  contract={contract}
-                  lastAlertTime={lastAlertTimes[contract.contract_id]}
-                />
-              ))}
-            </div>
-          </section>
+          <div className="space-y-6">
+            {pinnedContracts.length > 0 && (
+              <section aria-label="Pinned contracts">
+                <h2 className="text-sm font-medium text-zinc-500 mb-3 flex items-center gap-2">
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+                  </svg>
+                  Pinned
+                  <span className="text-xs font-normal text-zinc-600">({pinnedContracts.length})</span>
+                </h2>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {pinnedContracts.map((contract) => (
+                    <div key={contract.id} className="relative">
+                      <ContractCard
+                        contract={contract}
+                        lastAlertTime={lastAlertTimes[contract.contract_id]}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => unpinEntry(contract.id)}
+                        aria-label={`Unpin ${contract.label}`}
+                        className="absolute top-2 right-2 rounded-md border border-zinc-700 bg-zinc-900/80 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
+                      >
+                        Unpin
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {recentContracts.length > 0 && (
+              <section aria-label="Recently viewed contracts">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-medium text-zinc-500 flex items-center gap-2">
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Recently Viewed
+                    <span className="text-xs font-normal text-zinc-600">({recentContracts.length})</span>
+                  </h2>
+                  {confirmClearRecent ? (
+                    <span className="flex items-center gap-2 text-xs text-zinc-400">
+                      Clear recent history?
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearRecent()
+                          setConfirmClearRecent(false)
+                        }}
+                        className="rounded-md border border-red-700 bg-red-900/40 px-2 py-1 text-red-300 hover:bg-red-900/60"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearRecent(false)}
+                        className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-zinc-300 hover:border-zinc-600"
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearRecent(true)}
+                      className="rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-600"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {recentContracts.map((contract) => (
+                    <div key={contract.id} className="relative">
+                      <ContractCard
+                        contract={contract}
+                        lastAlertTime={lastAlertTimes[contract.contract_id]}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => pinEntry(contract.id)}
+                        aria-label={`Pin ${contract.label}`}
+                        className="absolute top-2 right-2 rounded-md border border-zinc-700 bg-zinc-900/80 px-2 py-1 text-xs text-zinc-300 hover:border-zinc-500 hover:text-zinc-100"
+                      >
+                        Pin
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         )
       })()}
 
@@ -374,11 +461,9 @@ export default function ContractsPage() {
       ) : !hasFilteredContracts ? (
         <EmptyState
           title={list.search.trim() ? 'No contracts match your search' : 'No contracts found'}
-          description="No contracts match the active search or network filter. Try clearing the search or selecting a different network."
-          title={search.trim() ? 'No contracts match your search' : 'No contracts found'}
           description={
-            search.trim()
-              ? `No contracts match "${search.trim()}" with the current network filter. Clear the search to see more.`
+            list.search.trim()
+              ? `No contracts match "${list.search.trim()}" with the current network filter. Clear the search to see more.`
               : 'No contracts match the active network filter. Try selecting a different network.'
           }
           action={

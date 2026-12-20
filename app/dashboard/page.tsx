@@ -1,8 +1,10 @@
 'use client'
 
 import Link from 'next/link'
+import { useState } from 'react'
 import { useContracts } from '@/hooks/useContracts'
 import { useTodayAlertCount, useLastAlertTimes } from '@/hooks/useAlerts'
+import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
 import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -13,6 +15,25 @@ export default function DashboardPage() {
   const { contracts, loading } = useContracts()
   const alertsToday = useTodayAlertCount()
   const lastAlertTimes = useLastAlertTimes()
+  const {
+    pinnedIds,
+    recentIds,
+    togglePin,
+    clearRecents,
+  } = useRecentlyViewed()
+  const [confirmingClear, setConfirmingClear] = useState(false)
+
+  const contractById = new Map(contracts.map((c) => [c.id, c]))
+  const pinnedContracts = pinnedIds
+    .map((id) => contractById.get(id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c))
+  const pinnedIdSet = new Set(pinnedIds)
+  const recentContracts = recentIds
+    .filter((id) => !pinnedIdSet.has(id))
+    .map((id) => contractById.get(id))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c))
+  const hasRecentlyViewed = pinnedContracts.length > 0 || recentContracts.length > 0
+=======
 
   const activeContracts = contracts.filter((c) => c.enabled).length
   const pausedContracts = contracts.length - activeContracts
@@ -140,6 +161,92 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Recently viewed */}
+      {hasRecentlyViewed && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-zinc-100">Recently Viewed</h2>
+            {confirmingClear ? (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-zinc-400">Clear recents? Pinned entries are kept.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearRecents()
+                    setConfirmingClear(false)
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-medium transition-colors"
+                >
+                  Confirm clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingClear(false)}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingClear(true)}
+                disabled={recentContracts.length === 0}
+                className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+
+          {pinnedContracts.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Pinned ({pinnedContracts.length})
+              </h3>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {pinnedContracts.map((c) => (
+                  <div key={c.id} className="relative">
+                    <ContractCard contract={c} lastAlertTime={lastAlertTimes[c.contract_id]} />
+                    <button
+                      type="button"
+                      onClick={() => togglePin(c.id)}
+                      aria-label={`Unpin ${c.name}`}
+                      className="absolute top-2 right-2 px-2 py-1 rounded-md bg-zinc-800/90 hover:bg-zinc-700 text-xs text-amber-300 transition-colors"
+                    >
+                      Unpin
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {recentContracts.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                Recents ({recentContracts.length})
+              </h3>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {recentContracts.map((c) => (
+                  <div key={c.id} className="relative">
+                    <ContractCard contract={c} lastAlertTime={lastAlertTimes[c.contract_id]} />
+                    <button
+                      type="button"
+                      onClick={() => togglePin(c.id)}
+                      aria-label={`Pin ${c.name}`}
+                      className="absolute top-2 right-2 px-2 py-1 rounded-md bg-zinc-800/90 hover:bg-zinc-700 text-xs text-zinc-300 transition-colors"
+                    >
+                      Pin
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Contract list */}
       {contracts.length === 0 ? (

@@ -70,7 +70,12 @@ export const WatchedContractSchema = z.object({
   instanceLiveUntilLedgerSeq: z.number().optional(),
   enabled: z.boolean().optional(),
   group: z.string().optional(),
-  notes: z.string().max(MAX_NOTES_LENGTH).optional(),
+  notes: z
+    .string()
+    .max(MAX_NOTES_LENGTH)
+    .transform((value) => value.trim())
+    .transform((value) => (value.length > 0 ? value : undefined))
+    .optional(),
 })
 
 export const AlertPayloadSchema = z
@@ -89,5 +94,6 @@ export const AlertPayloadSchema = z
     delivery_status: z.enum(['delivered', 'retrying', 'failed']).optional(),
     delivery_retry_count: z.number().optional(),
     delivery_last_attempt: z.number().optional(),
+    delivery_latency_ms: z.number().optional(),
   })
   .passthrough()

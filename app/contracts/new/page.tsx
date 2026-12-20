@@ -3,8 +3,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { useState, useRef, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
 import { getNetworkDetails } from '@stellar/freighter-api'
 import { AlertRule, Network, WatchedContract } from '@/types'
 import {
@@ -14,7 +12,6 @@ import {
   checkContractExists,
 } from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
-import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
@@ -49,6 +46,35 @@ interface FormErrors {
 }
 
 const STELLAR_PUBLIC_KEY_FORMAT_REGEX = /^G[A-Z2-7]{55}$/
+
+/** Mask a webhook secret for display in the review step. */
+function maskSecret(secret: string): string {
+  const trimmed = secret.trim()
+  if (!trimmed) return ''
+  if (trimmed.length <= 4) return '•'.repeat(trimmed.length)
+  return `${'•'.repeat(Math.min(trimmed.length - 4, 8))}${trimmed.slice(-4)}`
+}
+
+/** Stable key describing a rule's type + parameters, used to detect duplicates. */
+function ruleSignature(rule: AlertRule): string {
+  const { type, ...params } = rule as unknown as Record<string, unknown>
+  const sortedParams = Object.keys(params)
+    .sort()
+    .reduce<Record<string, unknown>>((acc, key) => {
+      acc[key] = params[key]
+      return acc
+    }, {})
+  return `${String(type)}:${JSON.stringify(sortedParams)}`
+}
+
+function describeRuleParams(rule: AlertRule): string {
+  const { type: _type, ...params } = rule as unknown as Record<string, unknown>
+  const entries = Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  if (entries.length === 0) return 'No parameters'
+  return entries
+    .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
+    .join(' · ')
+}
 
 function validateSignerPublicKey(key: string): string | null {
   if (!STELLAR_PUBLIC_KEY_FORMAT_REGEX.test(key)) {
@@ -186,6 +212,10 @@ export default function NewContractPage() {
   // The review step sits between validation and the actual save (#660)
   const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [reviewedRecord, setReviewedRecord] = useState<WatchedContract | null>(null)
+  const [reviewErrors, setReviewErrors] = useState<string[]>([])
+  const ruleSectionRef = useRef<HTMLDivElement | null>(null)
+  const ruleRowRefs = useRef<Array<HTMLLIElement | null>>([])
   const [testStatus, setTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle')
   const [testError, setTestError] = useState<string | null>(null)
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
@@ -503,35 +533,87 @@ export default function NewContractPage() {
     }
   }
 
-  function handleReview() {
-    const e = validate()
-    if (Object.keys(e).length > 0) { setErrors(e); return }
-    setReviewing(true)
+  const duplicateRuleIndices = useMemo(() => {
+    const seen = new Map<string, number>()
+    const duplicates = new Set<number>()
+    rules.forEach((rule, index) => {
+      const signature = ruleSignature(rule)
+      if (seen.has(signature)) duplicates.add(index)
+      else seen.set(signature, index)
+    })
+    return duplicates
+  }, [rules])
+
+  function jumpToRule(index: number) {
+    setReviewing(false)
+    setTimeout(() => {
+      const row = ruleRowRefs.current[index]
+      if (row) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        row.focus?.()
+      } else {
+        ruleSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 0)
   }
 
-  async function handleSave() {
-    const e = validate()
-    if (Object.keys(e).length > 0) { setErrors(e); return }
-
-    if (!isConnected) {
-      setErrors({ wallet: 'Connect your Freighter wallet to save contracts' })
-      return
-    }
-
-    setSaving(true)
-    const contract: WatchedContract = {
+  function buildReviewedRecord(): WatchedContract {
+    const now = Date.now()
+    return {
       id: crypto.randomUUID(),
       label: label.trim(),
       group: group.trim() || undefined,
       contract_id: contractId.trim(),
       network,
-      rules,
+      rules: rules.map((rule) => ({ ...rule })),
       webhook_url: webhookUrl.trim(),
       fallback_webhook_url: fallbackWebhookUrl.trim() || undefined,
       webhook_secret: webhookSecret.trim() || undefined,
-      created_at: Date.now(),
-      updated_at: Date.now(),
+      created_at: now,
+      updated_at: now,
     }
+  }
+
+  function handleReview() {
+    const e = validate()
+    const blocking: string[] = []
+    if (Object.keys(e).length > 0) {
+      setErrors(e)
+      Object.values(e).forEach((message) => {
+        if (message) blocking.push(message)
+      })
+    }
+    if (!isConnected) {
+      setErrors((prev) => ({ ...prev, wallet: 'Connect your Freighter wallet to save contracts' }))
+      blocking.push('Connect your Freighter wallet to save contracts')
+    }
+    if (blocking.length > 0) {
+      setReviewErrors(blocking)
+      setReviewing(false)
+      return
+    }
+    setReviewErrors([])
+    setReviewedRecord(buildReviewedRecord())
+    setReviewing(true)
+  }
+
+  async function handleSave() {
+    const e = validate()
+    if (Object.keys(e).length > 0) {
+      setErrors(e)
+      setReviewErrors(Object.values(e).filter((message): message is string => Boolean(message)))
+      return
+    }
+
+    if (!isConnected) {
+      setErrors({ wallet: 'Connect your Freighter wallet to save contracts' })
+      setReviewErrors(['Connect your Freighter wallet to save contracts'])
+      return
+    }
+
+    // Persist exactly the record that was shown on the review screen.
+    const contract: WatchedContract = reviewedRecord ?? buildReviewedRecord()
+    setSaving(true)
     await addContract(contract)
     try {
       sessionStorage.setItem(STORAGE_KEYS.LAST_CREATED_CONTRACT, contract.id)
@@ -985,7 +1067,7 @@ export default function NewContractPage() {
         </div>
 
         {/* Alert Rules */}
-        <div>
+        <div ref={ruleSectionRef}>
           <label className="block text-sm font-medium text-zinc-300 mb-1.5">Alert Rules</label>
           <RuleBuilder
             rules={rules}
@@ -993,6 +1075,29 @@ export default function NewContractPage() {
             contractId={contractId.trim() || undefined}
             network={network}
           />
+          {rules.length > 0 && (
+            <ul className="mt-2 space-y-1">
+              {rules.map((rule, index) => (
+                <li
+                  key={index}
+                  ref={(el) => { ruleRowRefs.current[index] = el }}
+                  tabIndex={-1}
+                  className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-xs text-zinc-400"
+                >
+                  <span>
+                    <span className="font-medium text-zinc-300">Rule {index + 1}</span>
+                    {' · '}
+                    {String((rule as unknown as Record<string, unknown>).type ?? 'unknown')}
+                    {' · '}
+                    {describeRuleParams(rule)}
+                  </span>
+                  {duplicateRuleIndices.has(index) && (
+                    <span className="text-amber-400">Duplicate of an earlier rule</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {errors.rules && <p className="mt-1 text-xs text-red-400">{errors.rules}</p>}
         </div>
 
@@ -1008,21 +1113,114 @@ export default function NewContractPage() {
           </p>
         )}
 
-        {reviewing && (
-          <section aria-label="Review contract" className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 space-y-3 text-sm text-zinc-300">
+        {reviewErrors.length > 0 && !reviewing && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400 space-y-1"
+          >
+            <p className="font-medium">Fix these issues before continuing:</p>
+            <ul className="list-disc pl-5 space-y-0.5">
+              {reviewErrors.map((message, index) => (
+                <li key={index}>{message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {reviewing && reviewedRecord && (
+          <section aria-label="Review contract" className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 space-y-4 text-sm text-zinc-300">
             <h2 className="font-semibold text-zinc-100">Review before registering</h2>
             <dl className="grid gap-2 sm:grid-cols-[max-content_1fr]">
               <dt className="text-zinc-500">Label</dt>
-              <dd>{label.trim()}</dd>
+              <dd>{reviewedRecord.label}</dd>
+              {reviewedRecord.group && (
+                <>
+                  <dt className="text-zinc-500">Group</dt>
+                  <dd>{reviewedRecord.group}</dd>
+                </>
+              )}
               <dt className="text-zinc-500">Contract ID</dt>
-              <dd className="font-mono break-all">{contractId.trim()}</dd>
+              <dd className="font-mono break-all">{reviewedRecord.contract_id}</dd>
               <dt className="text-zinc-500">Network</dt>
-              <dd>{network}</dd>
+              <dd>
+                {reviewedRecord.network}
+                {networkWarning ? (
+                  <span className="ml-2 text-amber-400">⚠ {networkWarning}</span>
+                ) : (
+                  <span className="ml-2 text-emerald-400">Wallet network verified</span>
+                )}
+              </dd>
               <dt className="text-zinc-500">Webhook URL</dt>
-              <dd className="break-all">{webhookUrl.trim()}</dd>
-              <dt className="text-zinc-500">Rules</dt>
-              <dd>{rules.length}</dd>
+              <dd className="break-all">
+                {reviewedRecord.webhook_url}
+                <span className="ml-2 text-emerald-400">Valid URL</span>
+              </dd>
+              {reviewedRecord.fallback_webhook_url && (
+                <>
+                  <dt className="text-zinc-500">Fallback Webhook</dt>
+                  <dd className="break-all">{reviewedRecord.fallback_webhook_url}</dd>
+                </>
+              )}
+              {reviewedRecord.webhook_secret && (
+                <>
+                  <dt className="text-zinc-500">Webhook Secret</dt>
+                  <dd className="font-mono">{maskSecret(reviewedRecord.webhook_secret)}</dd>
+                </>
+              )}
+              <dt className="text-zinc-500">Webhook Test</dt>
+              <dd>
+                {testStatus === 'ok' && (
+                  <span className="text-emerald-400">Passed — {testStatusCode} received</span>
+                )}
+                {testStatus === 'error' && (
+                  <span className="text-red-400">
+                    Failed{testStatusCode !== null ? ` (${testStatusCode})` : ''}
+                    {testError ? ` — ${testError}` : ''}
+                  </span>
+                )}
+                {testStatus === 'idle' && <span className="text-zinc-500">Not tested</span>}
+                {testStatus === 'sending' && <span className="text-zinc-400">Sending…</span>}
+              </dd>
+              {signers.length > 0 && (
+                <>
+                  <dt className="text-zinc-500">Signers</dt>
+                  <dd className="font-mono break-all">{signers.join(', ')}</dd>
+                </>
+              )}
             </dl>
+
+            <div>
+              <h3 className="font-medium text-zinc-200 mb-2">
+                Alert Rules ({reviewedRecord.rules.length})
+              </h3>
+              <ul className="space-y-1.5">
+                {reviewedRecord.rules.map((rule, index) => (
+                  <li
+                    key={index}
+                    className="flex items-start justify-between gap-3 rounded-md border border-zinc-800 bg-zinc-900/60 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-zinc-200">
+                        <span className="font-medium">Rule {index + 1}</span>
+                        {' · '}
+                        {String((rule as unknown as Record<string, unknown>).type ?? 'unknown')}
+                      </p>
+                      <p className="text-xs text-zinc-500 break-all">{describeRuleParams(rule)}</p>
+                      {duplicateRuleIndices.has(index) && (
+                        <p className="text-xs text-amber-400">Duplicate of an earlier rule</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => jumpToRule(index)}
+                      className="shrink-0 text-xs font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2 transition-colors"
+                    >
+                      Edit rule
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </section>
         )}
 

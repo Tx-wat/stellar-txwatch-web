@@ -16,6 +16,12 @@ export interface WebhookEntry {
   txHash?: string;
   /** Network the transaction ran on; the explorer link defaults to testnet. */
   network?: Network;
+  /** Delivery lifecycle status reported by core; absent on legacy alerts. */
+  deliveryStatus?: 'delivered' | 'retrying' | 'failed';
+  /** Number of delivery attempts made so far; absent on legacy alerts. */
+  retryCount?: number;
+  /** ISO timestamp of the most recent delivery attempt; absent on legacy alerts. */
+  lastAttemptAt?: string;
 }
 
 interface WebhookLogCardProps {
@@ -27,6 +33,38 @@ const STATUS_STYLES: Record<WebhookEntry['status'], string> = {
   failed:  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
   pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
 };
+
+type DeliveryStatus = NonNullable<WebhookEntry['deliveryStatus']>;
+
+const DELIVERY_STATUS_STYLES: Record<DeliveryStatus | 'unknown', string> = {
+  delivered: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
+  retrying:  'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
+  failed:    'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
+  unknown:   'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400',
+};
+
+const DELIVERY_STATUS_LABELS: Record<DeliveryStatus | 'unknown', string> = {
+  delivered: 'Delivered',
+  retrying: 'Retrying',
+  failed: 'Failed',
+  unknown: 'Unknown',
+};
+
+function formatAttemptAge(lastAttemptAt?: string): string {
+  if (!lastAttemptAt) return 'Unknown';
+  const attempted = new Date(lastAttemptAt);
+  if (Number.isNaN(attempted.getTime())) return 'Unknown';
+  const diffMs = Date.now() - attempted.getTime();
+  if (diffMs < 0) return 'just now';
+  const seconds = Math.floor(diffMs / 1000);
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
 
 function formatTimestamp(ts: string): string {
   try {
@@ -115,6 +153,21 @@ export function WebhookLogCard({ entry }: WebhookLogCardProps) {
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span aria-label="Time">{formatTimestamp(entry.timestamp)}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span
+            className={`rounded-full px-2 py-0.5 font-semibold ${DELIVERY_STATUS_STYLES[entry.deliveryStatus ?? 'unknown']}`}
+            aria-label="Delivery status"
+          >
+            {DELIVERY_STATUS_LABELS[entry.deliveryStatus ?? 'unknown']}
+          </span>
+          <span className="text-muted-foreground" aria-label="Retry count">
+            Retries: {typeof entry.retryCount === 'number' ? entry.retryCount : 'Unknown'}
+          </span>
+          <span className="text-muted-foreground" aria-label="Last attempt age">
+            Last attempt: {formatAttemptAge(entry.lastAttemptAt)}
+          </span>
         </div>
 
       {entry.txHash && (

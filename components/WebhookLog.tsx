@@ -15,6 +15,36 @@ import { useSortedLog } from '@/hooks/useSortedLog'
 const NETWORK_OPTIONS = ['all', 'mainnet', 'testnet', 'futurenet'] as const
 type NetworkFilter = (typeof NETWORK_OPTIONS)[number]
 
+/** Delivery status variants rendered as badges in the feed. */
+const DELIVERY_STATUS_OPTIONS = ['delivered', 'retrying', 'failed', 'unknown'] as const
+type DeliveryStatusFilter = (typeof DELIVERY_STATUS_OPTIONS)[number]
+
+/** Normalise a payload's delivery status; legacy alerts without the field are "unknown". */
+function normalizeDeliveryStatus(status: AlertPayload['delivery_status']): DeliveryStatusFilter {
+  if (status === 'delivered' || status === 'retrying' || status === 'failed') return status
+  return 'unknown'
+}
+
+const DELIVERY_STATUS_BADGE: Record<DeliveryStatusFilter, { label: string; className: string }> = {
+  delivered: { label: 'Delivered', className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  retrying: { label: 'Retrying', className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  failed: { label: 'Failed', className: 'bg-red-500/15 text-red-300 border-red-500/30' },
+  unknown: { label: 'Unknown', className: 'bg-zinc-800 text-zinc-400 border-zinc-700' },
+}
+
+/** Human-readable age of a last-attempt timestamp, or null when absent. */
+function formatAttemptAge(lastAttemptAt: number | undefined, now: number): string | null {
+  if (lastAttemptAt === undefined || lastAttemptAt === null || Number.isNaN(lastAttemptAt)) return null
+  const diffMs = Math.max(0, now - lastAttemptAt)
+  const seconds = Math.floor(diffMs / 1000)
+  if (seconds < 60) return `${seconds}s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
 /** URL query-param key used to persist the network filter across page loads. */
 const NETWORK_PARAM = 'network'
 
@@ -74,9 +104,16 @@ export default function WebhookLog({
   onScroll,
 }: WebhookLogProps) {
   const [selectedFilter, setSelectedFilter] = useState<AlertRuleType | null>(null)
+  const [statusFilters, setStatusFilters] = useState<DeliveryStatusFilter[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
+
+  function toggleStatusFilter(status: DeliveryStatusFilter) {
+    setStatusFilters((prev) =>
+      prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status],
+    )
+  }
 
   // ── Network filter ──────────────────────────────────────────────────────────
   // Initialise from the URL query param so the filter survives page loads and
@@ -116,6 +153,9 @@ export default function WebhookLog({
   const filteredAlerts = alerts.filter((a: AlertPayload) => {
     if (networkFilter !== 'all' && a.network !== networkFilter) return false
     if (selectedFilter && a.rule_triggered !== selectedFilter) return false
+    if (statusFilters.length > 0 && !statusFilters.includes(normalizeDeliveryStatus(a.delivery_status))) {
+      return false
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase()
       if (!a.transaction_hash.toLowerCase().includes(q)) return false
@@ -154,6 +194,9 @@ export default function WebhookLog({
     if (value === 'failed-first') { setSortField('delivery_status'); setSortDirection('asc') }
     if (value === 'delivered-first') { setSortField('delivery_status'); setSortDirection('desc') }
   }
+
+  // Reference "now" for last-attempt ages, refreshed on each render pass.
+  const now = Date.now()
 
   const internalRef = useRef<HTMLDivElement>(null)
   const parentRef = scrollContainerRef ?? internalRef
@@ -259,6 +302,39 @@ export default function WebhookLog({
         ))}
       </div>
 
+      {/* Delivery status multi-select filter */}
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by delivery status">
+        <span className="text-xs text-zinc-500 font-medium">Delivery status:</span>
+        {DELIVERY_STATUS_OPTIONS.map((status) => {
+          const active = statusFilters.includes(status)
+          return (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={active}
+              onClick={() => toggleStatusFilter(status)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                active
+                  ? 'bg-indigo-600 text-white'
+                  : 'border border-zinc-700 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {DELIVERY_STATUS_BADGE[status].label}
+            </button>
+          )
+        })}
+        {statusFilters.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setStatusFilters([])}
+            aria-label="Clear status filter"
+            className="px-2 py-1 rounded-lg text-xs border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition-colors"
+          >
+            Clear status
+          </button>
+        )}
+      </div>
+
       {/* Date range filter */}
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-xs text-zinc-500 font-medium">Date range:</label>
@@ -324,9 +400,9 @@ export default function WebhookLog({
               <tr
                 role="row"
                 className="grid border-b border-zinc-800 pb-3 mb-0"
-                style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px' }}
+                style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px 160px' }}
               >
-                {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
+                {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency', 'Delivery'].map((h) => (
                   <th
                     key={h}
                     scope="col"
@@ -354,9 +430,9 @@ export default function WebhookLog({
             <div
               role="row"
               className="grid sticky top-0 z-10 bg-zinc-900 border-b border-zinc-800 pb-3 mb-0"
-              style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px' }}
+              style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px 160px' }}
             >
-              {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
+              {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency', 'Delivery'].map((h) => (
                 <div
                   key={h}
                   role="columnheader"
@@ -381,7 +457,7 @@ export default function WebhookLog({
             >
               {/* Total-height spacer so the scrollbar reflects the virtual list. */}
               <tr aria-hidden="true" style={{ display: 'block', height: virtualizer.getTotalSize() }}>
-                <td colSpan={6} style={{ padding: 0, border: 0 }} />
+                <td colSpan={7} style={{ padding: 0, border: 0 }} />
               </tr>
               {rowsToRender.map((row) => {
                 const { slot } = row
@@ -403,7 +479,7 @@ export default function WebhookLog({
                       transform: `translateY(${row.start}px)`,
                       minHeight: ROW_HEIGHT,
                       alignItems: 'center',
-                      gridTemplateColumns: '160px 180px 1fr 140px 120px 120px',
+                      gridTemplateColumns: '160px 180px 1fr 140px 120px 120px 160px',
                     }}
                   >
                     <td role="cell" className="pr-4 text-zinc-400 whitespace-nowrap text-xs">
@@ -452,11 +528,37 @@ export default function WebhookLog({
                               : `${(alert.delivery_ms / 1000).toFixed(2)} s`
                             : ''}
                         </td>
+                        <td role="cell" className="pr-4 flex flex-col gap-0.5 justify-center">
+                          {(() => {
+                            const status = normalizeDeliveryStatus(alert.delivery_status)
+                            const badge = DELIVERY_STATUS_BADGE[status]
+                            const attemptAge = formatAttemptAge(alert.last_attempt_at, now)
+                            return (
+                              <>
+                                <span
+                                  data-delivery-status={status}
+                                  className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border w-fit ${badge.className}`}
+                                >
+                                  {badge.label}
+                                </span>
+                                {(alert.retry_count !== undefined || attemptAge) && (
+                                  <span className="text-xs text-zinc-500 truncate">
+                                    {alert.retry_count !== undefined
+                                      ? `${alert.retry_count} ${alert.retry_count === 1 ? 'retry' : 'retries'}`
+                                      : ''}
+                                    {alert.retry_count !== undefined && attemptAge ? ' · ' : ''}
+                                    {attemptAge ?? ''}
+                                  </span>
+                                )}
+                              </>
+                            )
+                          })()}
+                        </td>
                       </>
                     ) : (
                       <td
                         role="cell"
-                        className="col-span-5 text-zinc-600 text-xs italic"
+                        className="col-span-6 text-zinc-600 text-xs italic"
                         style={{ gridColumn: '2 / -1' }}
                       >
                         — No alert at this timestamp —
@@ -465,8 +567,8 @@ export default function WebhookLog({
                   </tr>
                 )
               })}
-            </tbody>
-          </table>
+            </div>
+          </div>
         )}
       </div>
     </div>

@@ -145,6 +145,69 @@ function saveTemplates(templates: RuleTemplate[]) {
   window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(templates))
 }
 
+/** Per-rule summary row exposed to the add-contract review step (#794). */
+export interface RuleSummaryRow {
+  /** Index of the rule in the `rules` array (also the jump-to-rule anchor id). */
+  index: number
+  /** DOM id of the rule row, usable as a jump-to-rule anchor target. */
+  anchorId: string
+  type: AlertRuleType
+  name?: string
+  /** Human-readable summary produced by `formatRuleSummary`. */
+  summary: string
+  /** Duplicate warning message when this rule duplicates an earlier rule. */
+  duplicateWarning: string | null
+}
+
+/** Returns the DOM id used as the jump-to-rule anchor for a rule index. */
+export function ruleAnchorId(index: number): string {
+  return `rule-builder-rule-${index}`
+}
+
+/** Builds per-rule summary rows (with duplicate warnings) from a rule list. */
+export function buildRuleSummaryRows(rules: AlertRule[]): RuleSummaryRow[] {
+  return rules.map((rule, index) => {
+    const duplicate = rules
+      .slice(0, index)
+      .some((earlier) => rulesAreDuplicates(rule, earlier))
+    return {
+      index,
+      anchorId: ruleAnchorId(index),
+      type: rule.type,
+      name: rule.name,
+      summary: formatRuleSummary(rule),
+      duplicateWarning: duplicate ? 'This rule already exists' : null,
+    }
+  })
+}
+
+/** Structural duplicate check shared by the builder and the review step. */
+export function rulesAreDuplicates(a: AlertRule, b: AlertRule): boolean {
+  if (a.type !== b.type) return false
+  if (a.type === 'LargeTransfer') {
+    return (
+      (a.asset ?? null) === (b.asset ?? null) &&
+      (a.asset ? a.threshold : a.threshold_xlm) === (b.asset ? b.threshold : b.threshold_xlm)
+    )
+  }
+  if (a.type === 'FunctionCalled') return a.function_name === b.function_name
+  if (a.type === 'AdminFunctionCalled') {
+    const aNames = [...(a.function_names ?? [])].sort().join(',')
+    const bNames = [...(b.function_names ?? [])].sort().join(',')
+    return aNames === bNames
+  }
+  if (a.type === 'HighFee') return a.threshold_stroops === b.threshold_stroops
+  if (a.type === 'SourceAccountMatch') return a.source_account === b.source_account
+  if (a.type === 'TimeWindow') {
+    return (
+      [...(a.hours_utc ?? [])].sort().join(',') === [...(b.hours_utc ?? [])].sort().join(',') &&
+      [...(a.weekdays ?? [])].sort().join(',') === [...(b.weekdays ?? [])].sort().join(',') &&
+      a.wrap_rule === b.wrap_rule
+    )
+  }
+  return true // AnyTransaction, TransactionFailed, SorobanInvocation, InsufficientFunds
+}
+
 interface RuleBuilderProps {
   rules: AlertRule[]
   onChange: (rules: AlertRule[]) => void
@@ -160,6 +223,9 @@ interface RuleBuilderProps {
    *  inputs. When omitted, those inputs fall back to plain free text. */
   contractId?: string
   network?: Network
+  /** Optional callback receiving per-rule summary rows (including duplicate
+   *  warnings) so the add-contract review step can render them verbatim (#794). */
+  onRuleSummariesChange?: (rows: RuleSummaryRow[]) => void
 }
 
 const emptyRule = (): AlertRule => ({ type: 'AnyTransaction' })
@@ -277,6 +343,11 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
   const [dryRunError, setDryRunError] = useState<string | null>(null)
 
+  // Expose per-rule summary rows (with duplicate warnings) to the review step (#794).
+  useEffect(() => {
+    onRuleSummariesChange?.(buildRuleSummaryRows(rules))
+  }, [rules, onRuleSummariesChange])
+
   // Token decimals state for SAC/token thresholds
   const [tokenDecimals, setTokenDecimals] = useState<number | null>(null)
   const [decimalsError, setDecimalsError] = useState<string | null>(null)
@@ -328,35 +399,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   }
 
   function isDuplicateLabel(newRule: AlertRule): boolean {
-    return rules.some((rule) => {
-      if (newRule.type !== rule.type) return false
-      if (newRule.type === 'LargeTransfer') {
-        return (
-          (newRule.asset ?? null) === (rule.asset ?? null) &&
-          (newRule.asset ? newRule.threshold : newRule.threshold_xlm) ===
-            (rule.asset ? rule.threshold : rule.threshold_xlm)
-        )
-      }
-      if (newRule.type === 'FunctionCalled') return newRule.function_name === rule.function_name
-      if (newRule.type === 'AdminFunctionCalled') {
-        const newNames = (newRule.function_names ?? []).sort().join(',')
-        const existingNames = (rule.function_names ?? []).sort().join(',')
-        return newNames === existingNames
-      }
-      if (newRule.type === 'HighFee') return newRule.threshold_stroops === rule.threshold_stroops
-      return true // AnyTransaction and TransactionFailed
-      if (newRule.type === 'SourceAccountMatch') {
-        return newRule.source_account === rule.source_account
-      }
-      if (newRule.type === 'TimeWindow') {
-        return (
-          (newRule.hours_utc ?? []).sort().join(',') === (rule.hours_utc ?? []).sort().join(',') &&
-          (newRule.weekdays ?? []).sort().join(',') === (rule.weekdays ?? []).sort().join(',') &&
-          newRule.wrap_rule === rule.wrap_rule
-        )
-      }
-      return true // AnyTransaction, TransactionFailed, SorobanInvocation, InsufficientFunds
-    })
+    return rules.some((rule) => rulesAreDuplicates(newRule, rule))
   }
 
   function isValidFunctionName(name: string): boolean {
@@ -1010,6 +1053,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           {rules.map((rule, i) => (
             <li
               key={i}
+              id={ruleAnchorId(i)}
               draggable
               aria-grabbed={dragIndex === i}
               onDragStart={() => handleDragStart(i)}
@@ -1028,6 +1072,9 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
                   <span className="text-xs font-mono text-zinc-400">
                     {formatRuleSummary(rule)}
                   </span>
+                )}
+                {rules.slice(0, i).some((earlier) => rulesAreDuplicates(rule, earlier)) && (
+                  <span className="text-xs text-amber-400">This rule already exists</span>
                 )}
               </div>
               <div className="flex gap-1 ml-2">
