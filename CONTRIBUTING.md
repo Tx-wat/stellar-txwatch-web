@@ -70,4 +70,5 @@ If your change introduces or reverses an architectural decision, add a new ADR f
 ## Docs and release notes
 
 - **Doc accuracy (deploy/setup):** when changing deployment or setup docs, verify every command and file/path reference against the current tree. Do not leave unannotated references to absent artefacts; mark aspirational items with a tracking-issue link and expected shape.
+- **Architecture area map:** when adding, renaming, or removing files under `app/`, `components/`, `hooks/`, `lib/`, or `types/`, refresh `ARCHITECTURE.md` in the same PR. Before merging, do a quick tree-diff check (for example `find app components hooks lib types -maxdepth 2 -type f | sort`) against the tables and either add the file or note an intentional exclusion.
 - **Release notes:** when cutting or reviewing release notes, call out doc-only changes that affect setup/deploy steps and record the verification commands that were run.
