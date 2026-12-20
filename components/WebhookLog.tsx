@@ -5,11 +5,12 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { AlertPayload, AlertRuleType, Network } from '@/types'
 import { explorerTxUrl, truncateId } from '@/lib/stellar'
 import EmptyState from './EmptyState'
-import { formatDateTime as defaultFormatDateTime } from '@/lib/format'
+import { formatDateTime as defaultFormatDateTime, formatRelativeTime } from '@/lib/format'
 import { useTimezoneOptional } from './TimezoneProvider'
 import AlertRuleBadge from './AlertRuleBadge'
 import CopyButton from './CopyButton'
 import { useSortedLog } from '@/hooks/useSortedLog'
+import { FOCUS_RING } from '@/lib/a11y'
 
 /** Network values shown in the filter dropdown, plus the "all" sentinel. */
 const NETWORK_OPTIONS = ['all', 'mainnet', 'testnet', 'futurenet'] as const
@@ -194,6 +195,11 @@ export default function WebhookLog({
     )
   }
 
+  // Only offer filters that can match something (#199); keep the active one so it can be cleared.
+  const availableRuleTypes = ruleTypes.filter(
+    (type) => type === selectedFilter || alerts.some((a: AlertPayload) => a.rule_triggered === type)
+  )
+
   const persistentFailures = alerts.filter((a: AlertPayload) => a.delivery_status === 'failed').length
 
   return (
@@ -236,7 +242,7 @@ export default function WebhookLog({
         </div>
         <button
           onClick={() => setSelectedFilter(null)}
-          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${FOCUS_RING} ${
             selectedFilter === null
               ? 'bg-indigo-600 text-white'
               : 'border border-zinc-700 text-zinc-400 hover:text-zinc-200'
@@ -244,11 +250,11 @@ export default function WebhookLog({
         >
           All Rules
         </button>
-        {ruleTypes.map((type) => (
+        {availableRuleTypes.map((type) => (
           <button
             key={type}
             onClick={() => setSelectedFilter(type)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${FOCUS_RING} ${
               selectedFilter === type
                 ? 'bg-indigo-600 text-white'
                 : 'border border-zinc-700 text-zinc-400 hover:text-zinc-200'
@@ -281,7 +287,7 @@ export default function WebhookLog({
           <button
             onClick={clearDateFilter}
             aria-label="Clear date filter"
-            className="px-2 py-1 rounded-lg text-xs border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition-colors"
+            className={`px-2 py-1 rounded-lg text-xs border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 transition-colors ${FOCUS_RING}`}
           >
             Clear dates
           </button>
@@ -308,7 +314,7 @@ export default function WebhookLog({
           {/* exportCSV receives the full filtered set, not the virtual window */}
           <button
             onClick={() => exportCSV(filteredAlerts)}
-            className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+            className={`rounded text-xs text-zinc-400 hover:text-zinc-200 transition-colors ${FOCUS_RING}`}
           >
             Export CSV
           </button>
@@ -407,7 +413,12 @@ export default function WebhookLog({
                     }}
                   >
                     <td role="cell" className="pr-4 text-zinc-400 whitespace-nowrap text-xs">
-                      {formatDateTime(slot.timestamp)}
+                      <time
+                        dateTime={new Date(slot.timestamp).toISOString()}
+                        title={formatDateTime(slot.timestamp)}
+                      >
+                        {formatRelativeTime(slot.timestamp)}
+                      </time>
                     </td>
                     {alert ? (
                       <>

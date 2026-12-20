@@ -1076,9 +1076,9 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
             aria-labelledby="save-template-title"
             className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-lg w-full space-y-4"
           >
-            <h3 id="save-template-title" className="text-lg font-semibold text-zinc-100">
+            <h2 id="save-template-title" className="text-lg font-semibold text-zinc-100">
               Save Rule Template
-            </h3>
+            </h2>
             <p className="text-sm text-zinc-400">
               Save the current {rules.length} rule{rules.length !== 1 ? 's' : ''} as a reusable
               template.
@@ -1123,7 +1123,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
       {templates.length > 0 && (
         <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h4 className="text-sm font-medium text-zinc-300">Rule Templates ({templates.length})</h4>
+            <h3 className="text-sm font-medium text-zinc-300">Rule Templates ({templates.length})</h3>
             <button
               onClick={() => setSelectedTemplateId(selectedTemplateId ? null : templates[0]?.id || null)}
               className="text-xs text-indigo-400 hover:text-indigo-300"
@@ -1131,9 +1131,9 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
               {selectedTemplateId ? 'Show Less' : 'View All'}
             </button>
           </div>
-          <h4 className="text-sm font-medium text-zinc-300">
+          <h3 className="text-sm font-medium text-zinc-300">
             Rule Templates ({templates.length})
-          </h4>
+          </h3>
           <div className="flex flex-wrap gap-2">
             {(selectedTemplateId ? templates : templates.slice(0, 3)).map((template) => (
               <button

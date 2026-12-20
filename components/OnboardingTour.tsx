@@ -72,9 +72,9 @@ export default function OnboardingTour() {
       >
         <div className="space-y-3">
           <div>
-            <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+            <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
               {step.title}
-            </h3>
+            </h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
               {step.description}
             </p>

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { SortDirection } from '@/hooks/useSortedLog';
+import { FOCUS_RING, HIT_AREA } from '@/lib/a11y';
 
 interface SortToggleProps {
   direction: SortDirection;
@@ -18,7 +19,7 @@ export function SortToggle({ direction, onToggle, className = '' }: SortTogglePr
       type="button"
       onClick={onToggle}
       aria-label={`Sort by date: ${label}. Click to reverse.`}
-      className={`inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors ${className}`}
+      className={`inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground hover:text-foreground transition-colors ${FOCUS_RING} ${HIT_AREA} ${className}`}
     >
       <span aria-hidden="true" className="text-sm leading-none">{arrow}</span>
       <span>{label}</span>

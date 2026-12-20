@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { AlertPayload } from '@/types'
 import { useStorageAdapter } from '@/lib/StorageContext'
-import { onAlertsChange } from '@/lib/storage'
+import { getAlertCounts, onAlertsChange } from '@/lib/storage'
 
 export function useAlerts(contractId: string | undefined) {
   const adapter = useStorageAdapter()
@@ -73,4 +73,20 @@ export function useLastAlertTimes() {
   }, [adapter])
 
   return times
+}
+
+/**
+ * Total number of alerts recorded per contract, keyed by contract_id (#200).
+ * Recomputed when alerts change, in the same tab or another one.
+ */
+export function useAlertCounts() {
+  const [counts, setCounts] = useState<Record<string, number>>({})
+
+  useEffect(() => {
+    const refresh = () => setCounts(getAlertCounts())
+    refresh()
+    return onAlertsChange(refresh)
+  }, [])
+
+  return counts
 }

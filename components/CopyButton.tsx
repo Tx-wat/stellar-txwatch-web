@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { FOCUS_RING, HIT_AREA } from '@/lib/a11y'
 
 export default function CopyButton({ text, className = '' }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false)
@@ -14,8 +15,10 @@ export default function CopyButton({ text, className = '' }: { text: string; cla
   return (
     <button
       onClick={copy}
+      type="button"
       title="Copy to clipboard"
-      className={`text-zinc-500 hover:text-zinc-300 transition-colors ${className}`}
+      aria-label="Copy to clipboard"
+      className={`rounded text-zinc-500 hover:text-zinc-300 transition-colors ${FOCUS_RING} ${HIT_AREA} ${className}`}
     >
       {copied ? (
         <svg className="w-4 h-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">

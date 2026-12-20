@@ -220,4 +220,14 @@ describe('ContractCard today alert badge', () => {
     unmount()
     expect(alertState.listeners.size).toBe(0)
   })
+
+  it('shows the total alert count badge, muted at zero (#200)', () => {
+    const { rerender } = render(<ContractCard contract={baseContract} alertCount={42} />)
+    expect(screen.getByTestId('total-alert-badge')).toHaveTextContent('Alerts: 42')
+    expect(screen.getByTestId('total-alert-badge')).toHaveClass('text-indigo-300')
+
+    rerender(<ContractCard contract={baseContract} />)
+    expect(screen.getByTestId('total-alert-badge')).toHaveTextContent('Alerts: 0')
+    expect(screen.getByTestId('total-alert-badge')).toHaveClass('text-zinc-500')
+  })
 })

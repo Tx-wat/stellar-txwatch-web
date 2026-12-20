@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
-import { useTodayAlertCount, useLastAlertTimes } from '@/hooks/useAlerts'
+import { useTodayAlertCount, useLastAlertTimes, useAlertCounts } from '@/hooks/useAlerts'
 import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -13,6 +13,7 @@ export default function DashboardPage() {
   const { contracts, loading } = useContracts()
   const alertsToday = useTodayAlertCount()
   const lastAlertTimes = useLastAlertTimes()
+  const alertCounts = useAlertCounts()
 
   const activeContracts = contracts.filter((c) => c.enabled).length
   const pausedContracts = contracts.length - activeContracts
@@ -156,11 +157,19 @@ export default function DashboardPage() {
           }
         />
       ) : (
+        <section aria-labelledby="dashboard-contracts-heading">
+        <h2 id="dashboard-contracts-heading" className="sr-only">Watched contracts</h2>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {contracts.map((c) => (
-            <ContractCard key={c.id} contract={c} lastAlertTime={lastAlertTimes[c.contract_id]} />
+            <ContractCard
+              key={c.id}
+              contract={c}
+              lastAlertTime={lastAlertTimes[c.contract_id]}
+              alertCount={alertCounts[c.contract_id] ?? 0}
+            />
           ))}
         </div>
+        </section>
       )}
     </div>
   )

@@ -1039,6 +1039,8 @@ export default function NewContractPage() {
           )}
           <Button
             onClick={reviewing ? handleSave : handleReview}
+            disabled={reviewing && !isConnected}
+            title={reviewing && !isConnected ? 'Connect your Freighter wallet to save' : undefined}
             loading={saving}
             variant="primary"
             size="lg"

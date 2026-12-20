@@ -60,6 +60,15 @@ Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs
 
 If your change introduces or reverses an architectural decision, add a new ADR from [`docs/adr/template.md`](./docs/adr/template.md) in the same PR.
 
+## Component accessibility guidelines
+
+- **Headings:** one `h1` per route, naming the page. Sections are `h2`, subsections `h3`; never skip a level. Dialog titles are `h2`. Components do not render an `h1` (only the shared page headers do). If a component's heading needs a parent (for example `ContractCard`'s `h3`), the page supplies the `h2`, using `sr-only` if there is no visible one. `__tests__/accessibility/headingOrder.test.tsx` enforces this.
+- **Focus:** every interactive element needs a visible keyboard focus indicator. Use `FOCUS_RING` from `lib/a11y.ts` unless the control uses `components/ui/Button`.
+- **Touch targets:** icon-only and compact controls add `HIT_AREA` (`hit-area`) for a 44x44 px hit area without changing layout.
+- **Toasts:** use `useToast().addToast`; errors are announced assertively and everything else politely. Do not add your own `aria-live` wrapper.
+
+See `docs/accessibility-audit.md` for the audited controls.
+
 ## Pull requests
 
 - Keep PRs focused - one feature or fix per PR

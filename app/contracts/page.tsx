@@ -9,7 +9,7 @@ import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
-import { useLastAlertTimes } from '@/hooks/useAlerts'
+import { useLastAlertTimes, useAlertCounts } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
@@ -88,6 +88,7 @@ export default function ContractsPage() {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
+  const alertCounts = useAlertCounts()
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
@@ -237,6 +238,7 @@ export default function ContractsPage() {
         <ContractCard
           contract={contract}
           lastAlertTime={lastAlertTimes[contract.contract_id]}
+          alertCount={alertCounts[contract.contract_id] ?? 0}
           highlight={highlightedId === contract.id}
           searchQuery={list.search}
         />
@@ -350,6 +352,7 @@ export default function ContractsPage() {
                   key={contract.id}
                   contract={contract}
                   lastAlertTime={lastAlertTimes[contract.contract_id]}
+                  alertCount={alertCounts[contract.contract_id] ?? 0}
                 />
               ))}
             </div>
@@ -451,6 +454,7 @@ export default function ContractsPage() {
         </div>
       ) : (
         <>
+          <h2 className="sr-only">All contracts</h2>
           <div
             className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
             onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
