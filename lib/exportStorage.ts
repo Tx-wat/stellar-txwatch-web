@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { trackUserAction } from './sentryBreadcrumbs'
 
 /** The snapshot file format version. Increment when the schema changes. */
 const SNAPSHOT_VERSION = 1 as const
@@ -73,7 +74,9 @@ export function buildContractSnapshot(
 }
 
 export function exportContractsAsJson(storageKey?: string): string {
-  return JSON.stringify(buildContractSnapshot(storageKey), null, 2)
+  const snapshot = buildContractSnapshot(storageKey)
+  trackUserAction('export.run', { count: snapshot.count })
+  return JSON.stringify(snapshot, null, 2)
 }
 
 export function exportContractsAsBlob(storageKey?: string): Blob {

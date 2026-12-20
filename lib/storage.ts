@@ -3,6 +3,7 @@ import { WatchedContract, AlertPayload, Network, ExplorerId, RuleTemplate } from
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { AlertRuleSchema, AlertPayloadSchema, WatchedContractSchema } from '@/lib/schemas'
 import { emitStorageError, safeParseStorage } from '@/lib/storageLogger'
+import { trackUserAction } from '@/lib/sentryBreadcrumbs'
 import { WatchedContract, AlertPayload, Network, AppSettings } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { WatchedContractSchema, AlertPayloadSchema } from '@/lib/schemas'
@@ -457,6 +458,7 @@ export function deleteContract(id: string): void {
   notify(CONTRACTS_KEY)
   if (contract) {
     deleteAlerts(contract.contract_id)
+    trackUserAction('contract.delete', { contract_id: contract.contract_id })
   }
 }
 
@@ -469,6 +471,7 @@ export function deleteContracts(ids: string[]): number {
   for (const id of uniqueIds) {
     deleteContract(id)
   }
+  trackUserAction('contract.bulk_delete', { count: uniqueIds.length })
   return uniqueIds.length
 }
 
