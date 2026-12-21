@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useStorageAdapter } from '@/lib/StorageContext'
 import type { AlertPayload } from '@/types'
+import { playAlertSound, normalizeSoundPreset, clampVolume, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME } from '@/lib/alertSounds'
 
 /** WebSocket close codes that indicate an auth rejection. Never retry these. */
 const AUTH_CLOSE_CODES = [4001, 4003]
@@ -38,11 +39,17 @@ export function shouldNotifyForPayload(
  * @param pushEnabled  - Fire a browser push notification on each new alert.
  * @param notificationEvents - Per-event opt-ins gating browser notifications.
  */
+export interface SoundOptions {
+  preset?: string
+  volume?: number
+}
+
 export function useAlertsWebSocket(
   enabled: boolean,
   soundEnabled?: boolean,
   pushEnabled?: boolean,
   notificationEvents?: NotificationEventToggles,
+  soundOptions?: SoundOptions,
 ) {
   const adapter = useStorageAdapter()
   const wsUrl =
@@ -77,22 +84,10 @@ export function useAlertsWebSocket(
           adapter.addAlert(payload)
 
           if (soundEnabled) {
-            try {
-              const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
-              const oscillator = ctx.createOscillator()
-              const gain = ctx.createGain()
-              oscillator.connect(gain)
-              gain.connect(ctx.destination)
-              oscillator.type = 'sine'
-              oscillator.frequency.setValueAtTime(880, ctx.currentTime)
-              gain.gain.setValueAtTime(0.1, ctx.currentTime)
-              gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4)
-              oscillator.start(ctx.currentTime)
-              oscillator.stop(ctx.currentTime + 0.4)
-              oscillator.onended = () => ctx.close()
-            } catch {
-              // Browser autoplay policy or AudioContext not available — ignore silently.
-            }
+            void playAlertSound({
+              preset: normalizeSoundPreset(soundOptions?.preset ?? DEFAULT_SOUND_PRESET),
+              volume: clampVolume(soundOptions?.volume ?? DEFAULT_SOUND_VOLUME),
+            })
           }
 
           const notify = shouldNotifyForPayload(payload, pushEnabled, notificationEvents)
@@ -147,7 +142,7 @@ export function useAlertsWebSocket(
       }
       ws.close()
     }
-  }, [enabled, wsUrl, adapter, soundEnabled, pushEnabled, notificationEvents?.alertFired, notificationEvents?.deliveryFailed])
+  }, [enabled, wsUrl, adapter, soundEnabled, pushEnabled, notificationEvents?.alertFired, notificationEvents?.deliveryFailed, soundOptions?.preset, soundOptions?.volume])
 
   useEffect(() => {
     const unsub = connect()

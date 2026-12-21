@@ -6,6 +6,7 @@ import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
+import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
@@ -54,6 +55,8 @@ export default function SettingsPage() {
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
 
   const [soundEnabled, setSoundEnabled] = useState(false)
+  const [soundPreset, setSoundPreset] = useState(DEFAULT_SOUND_PRESET)
+  const [soundVolume, setSoundVolume] = useState(DEFAULT_SOUND_VOLUME)
   const [pushEnabled, setPushEnabled] = useState(false)
   const [notifyAlertFired, setNotifyAlertFired] = useState(true)
   const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
@@ -71,6 +74,8 @@ export default function SettingsPage() {
     const settings = getSettings()
     setExplorerState(settings.explorer)
     setSoundEnabled(!!settings.soundNotification)
+    setSoundPreset(normalizeSoundPreset(settings.soundPreset))
+    setSoundVolume(clampVolume(settings.soundVolume))
     setPushEnabled(!!settings.pushNotification)
     const ev = settings.notificationEvents
     setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
@@ -350,7 +355,7 @@ export default function SettingsPage() {
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Play a short audio tone when a new alert arrives via WebSocket.
+              Play a short audio tone when a new alert arrives. Choose a tone and volume that fit your workspace.
             </p>
           </div>
           <label className="inline-flex items-center gap-3 cursor-pointer">
@@ -366,6 +371,59 @@ export default function SettingsPage() {
             />
             <span className="text-sm text-zinc-300">Enable sound notifications</span>
           </label>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Sound</span>
+              <select
+                value={soundPreset}
+                onChange={(e) => {
+                  const next = normalizeSoundPreset(e.target.value)
+                  setSoundPreset(next)
+                  saveSettings({ soundPreset: next })
+                }}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert sound preset"
+              >
+                {ALERT_SOUND_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label} — {p.description}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">
+                Volume <span className="text-zinc-500 font-normal">({Math.round(soundVolume * 100)}%)</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(soundVolume * 100)}
+                onChange={(e) => {
+                  const next = clampVolume(Number(e.target.value) / 100)
+                  setSoundVolume(next)
+                  saveSettings({ soundVolume: next })
+                }}
+                className="w-full accent-indigo-500"
+                aria-label="Alert sound volume"
+              />
+            </label>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => { void playAlertSound({ preset: soundPreset, volume: soundVolume }) }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Preview alert sound"
+            >
+              Preview sound
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Preview uses your selected tone and volume. Sound is played only on a user action or when alerts arrive.
+            </p>
+          </div>
         </div>
 
         {/* Push Notification card */}

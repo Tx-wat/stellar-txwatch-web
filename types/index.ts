@@ -28,6 +28,10 @@ export interface NotificationEventToggles {
 export interface AppSettings {
   explorer: ExplorerId
   soundNotification: boolean
+  /** Selected alert sound preset id. */
+  soundPreset?: 'beep' | 'chime' | 'ping' | 'low'
+  /** Alert sound volume (0..1). */
+  soundVolume?: number
   pushNotification?: boolean
   /** Per-event browser notification opt-ins. Defaults preserve legacy pushNotification behavior. */
   notificationEvents?: NotificationEventToggles
