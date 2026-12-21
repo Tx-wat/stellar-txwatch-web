@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { NetworkSchema, AlertRuleTypeSchema } from '@/lib/schemas'
 import {
   NetworkSchema,
   AlertRuleTypeSchema,
