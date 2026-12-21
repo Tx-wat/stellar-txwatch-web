@@ -22,6 +22,65 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Checks
+
+These are the same commands CI runs (`.github/workflows/ci.yml`), so a green run
+locally means a green run there. Run them before opening a pull request:
+
+| Command | What it does |
+|---------|--------------|
+| `npm run lint` | ESLint (`next lint`) |
+| `npm run typecheck` | `tsc --noEmit` over application code |
+| `npm run typecheck:tests` | `tsc --noEmit` over test files (`tsconfig.tests.json`) |
+| `npm run format:check` | Prettier in check mode; fails if a file is not formatted |
+| `npm run format` | Prettier in write mode; fixes what `format:check` reports |
+| `npm test` | Vitest unit and component tests |
+| `npm run build` | Production build |
+| `npm run test:e2e` | Playwright end-to-end tests |
+
+### Type-checking tests
+
+`tsconfig.json` leaves test files out of the program, and Vitest strips types
+without checking them, so a type error in a test would otherwise only show up as
+a confusing runtime failure. `tsconfig.tests.json` extends the base config and
+includes `__tests__/`, `*.test.ts` and `*.test.tsx`. When `npm run typecheck:tests`
+fails, fix the test (or the import it drifted from), then re-run it; CI runs it
+right after `npm run typecheck`.
+
+## End-to-end tests (Playwright)
+
+`playwright.config.ts` defines these projects:
+
+| Project | When it runs |
+|---------|--------------|
+| `chromium` | always |
+| `firefox` | always |
+| `webkit` | only with `PLAYWRIGHT_WEBKIT=1` (needs `npx playwright install webkit` and the system libraries WebKit requires) |
+
+```bash
+npx playwright install chromium firefox   # once
+npm run test:e2e                          # all projects
+npx playwright test --project=firefox     # one project
+PLAYWRIGHT_WEBKIT=1 npm run test:e2e      # include WebKit
+```
+
+**Retry policy.** Retries are on in CI only (`retries: 2`) and off locally, so a
+local failure is reported immediately. A test that passes on retry is reported
+as flaky: treat that as a bug to fix, not a pass.
+
+**Failure artifacts.** A test that fails keeps a trace, a video and a screenshot
+(`trace` and `video` are `retain-on-failure`, `screenshot` is
+`only-on-failure`); passing tests keep nothing. Everything is written to
+`test-results/`, and the HTML report to `playwright-report/`. Both are
+gitignored.
+
+- Open the last HTML report: `npm run test:e2e:report` (locally it also opens
+  itself when a run fails).
+- Open one trace: `npx playwright show-trace test-results/<test-folder>/trace.zip`.
+- In CI, a failing run uploads `playwright-report/` and `test-results/` as the
+  `playwright-artifacts` artifact on the workflow run (kept 14 days). Download
+  it, unzip it, and use the two commands above.
+
 ## Requirements
 
 - Node.js 18+

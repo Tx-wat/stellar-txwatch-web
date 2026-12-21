@@ -27,8 +27,14 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Format check
+        run: npm run format:check
+
       - name: Type-check
-        run: npx tsc --noEmit
+        run: npm run typecheck
+
+      - name: Type-check tests
+        run: npm run typecheck:tests
 
       - name: Cache Next.js build
         uses: actions/cache@v4
@@ -44,6 +50,44 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_API_URL: ""
+
+  e2e:
+    name: E2E (chromium · firefox)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # WebKit is optional (PLAYWRIGHT_WEBKIT=1) and is not installed here.
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+        env:
+          NEXT_PUBLIC_API_URL: ""
+
+      # Traces, videos and screenshots of failed tests, plus the HTML report.
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
 
   size:
     name: Bundle size
