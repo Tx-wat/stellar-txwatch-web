@@ -581,6 +581,8 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )
