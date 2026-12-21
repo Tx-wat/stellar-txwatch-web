@@ -107,6 +107,15 @@ function GlobalAlertsPageContent() {
 
   const [showCsvColumns, setShowCsvColumns] = useState(false)
   const [csvColumns, setCsvColumns] = useState<AlertCsvColumnId[]>(() => loadSavedCsvColumns())
+  // Feed timestamps follow the app-wide UTC/local toggle so they agree with
+  // detail and log surfaces. Falls back to local formatting outside the provider.
+  const tz = useTimezoneOptional()
+  const tzMode = tz?.mode ?? 'local'
+  const formatAlertDate = tz?.formatDate ?? formatDate
+  const formatAlertTime = (timestamp: number): string =>
+    tzMode === 'utc'
+      ? new Date(timestamp).toLocaleTimeString('en-US', { timeZone: 'UTC' }) + ' UTC'
+      : new Date(timestamp).toLocaleTimeString()
 
   const toggleCsvColumn = (id: AlertCsvColumnId) => {
     setCsvColumns((prev) => {

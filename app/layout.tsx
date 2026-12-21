@@ -12,6 +12,7 @@ import { ToastProvider } from '@/components/ToastProvider'
 import { TimezoneProvider } from '@/components/TimezoneProvider'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
 
 export const metadata: Metadata = {
@@ -63,6 +64,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
                     <div className="flex items-center gap-3">
                       <ThemeToggle />
+                      <ConnectivityIndicator />
                       <HeaderSyncStatus />
                       <WalletStatusBadge />
                       <FreighterConnect />

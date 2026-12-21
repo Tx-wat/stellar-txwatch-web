@@ -59,8 +59,12 @@ export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProp
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipId] = useState(() => `alert-rule-tooltip-${++tooltipIdCounter}`)
 
-  const baseDescription =
-    type === 'LargeTransfer' && asset
+  const known = Object.prototype.hasOwnProperty.call(labels, type)
+  const label = known ? labels[type] : String(type)
+  const style = known ? styles[type] : UNKNOWN_STYLE
+  const baseDescription = !known
+    ? UNKNOWN_DESCRIPTION
+    : type === 'LargeTransfer' && asset
       ? 'Alert when a transfer exceeds the specified token threshold'
       : descriptions[type]
   const description = name ? `"${name}" — ${baseDescription}` : baseDescription
