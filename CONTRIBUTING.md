@@ -47,6 +47,27 @@ chore: update deps
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please): commits on `main` are collected into a release PR that bumps the version and updates `CHANGELOG.md`. Merging it tags the release, publishes GitHub release notes and pushes the Docker image to GHCR. `feat` bumps the minor version, `fix` the patch, and a `!` / `BREAKING CHANGE:` footer the major (the minor while still on `0.x`).
 
+## CI
+
+Workflows are in `.github/workflows/`:
+
+- `ci.yml`: lint, type-check, build, and the bundle-size check on pull requests.
+- `test.yml`: `npm test` on every push and pull request.
+
+### Cancellation
+
+Each workflow has a concurrency group keyed on the pull request number, or on the branch when there is
+no pull request. The behaviour is:
+
+- **Pull request runs** cancel any earlier run for the same pull request as soon as a new commit is
+  pushed. Only the latest commit's run finishes.
+- **Branch push runs** are not cancelled. Each push runs to completion, so `main` always has a finished
+  result for every merge.
+
+Each job has a timeout (`timeout-minutes`) so a hung runner cannot run up cost: 15 minutes for tests,
+30 minutes for lint, type-check and build, and 20 minutes for the bundle-size check. If a job legitimately
+needs longer, raise its timeout in the same pull request and say why.
+
 ## Bundle size budgets
 
 Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
