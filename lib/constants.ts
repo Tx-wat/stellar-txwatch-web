@@ -8,3 +8,7 @@ export const MAX_ENDPOINT_PROBES_PER_NETWORK = 10
 export const ENDPOINT_HEALTH_FRESH_MS = 5 * 60 * 1000
 /** Probe results older than this render as "unknown". */
 export const ENDPOINT_HEALTH_STALE_MS = 60 * 60 * 1000
+/** Storage usage ratio at which the quota early-warning banner appears. */
+export const STORAGE_WARNING_RATIO = 0.75
+/** Storage usage ratio at which the quota banner escalates to critical. */
+export const STORAGE_CRITICAL_RATIO = 0.9

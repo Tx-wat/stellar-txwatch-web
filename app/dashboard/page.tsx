@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
 import NetworkHealthTiles from '@/components/NetworkHealthTiles'
+import StorageQuotaBanner from '@/components/StorageQuotaBanner'
 import { Network } from '@/types'
 
 export default function DashboardPage() {
@@ -59,6 +60,8 @@ export default function DashboardPage() {
           Add Contract
         </Link>
       </div>
+
+      <StorageQuotaBanner />
 
       {/* Stats bar */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
