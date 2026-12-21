@@ -281,3 +281,18 @@ npm run lint      # zero lint errors
 
 If your change touches a user flow covered by `e2e/`, also run the matching spec with
 `npx playwright test <file>`.
+
+## Rule catalogue snapshot matrix
+
+`__tests__/AlertRuleBadgeCatalogue.test.tsx` covers every entry in `AlertRuleTypeSchema` in two parameter
+states (null and populated `asset`/`name`). It asserts explicit labels, colour classes and tooltip text
+instead of generated snapshot files, and it fails when a catalogue addition has no badge entry.
+
+It also asserts the unknown-type fallback (raw type string, neutral styling, "Unrecognised alert rule type").
+
+When a catalogue entry changes intentionally:
+
+1. Update the matching row in `CATALOGUE` in `__tests__/AlertRuleBadgeCatalogue.test.tsx`.
+2. Update the matching `formatRuleSummary` assertions in `lib/__tests__/format.test.ts` if the summary text changes.
+3. Run `npx vitest run __tests__/AlertRuleBadgeCatalogue.test.tsx lib/__tests__/format.test.ts`, then `npm test`.
+4. Describe the label or colour change in the pull request so reviewers can check it against the design.

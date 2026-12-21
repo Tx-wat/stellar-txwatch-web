@@ -61,6 +61,12 @@ describe('formatDateTime', () => {
 })
 
 describe('formatRuleSummary', () => {
+  it('renders token LargeTransfer with the token threshold, not threshold_xlm', () => {
+    const asset = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+    const rule: AlertRule = { type: 'LargeTransfer', asset, threshold: 42, threshold_xlm: 999 }
+    expect(formatRuleSummary(rule)).toMatch(/^>= 42 \(/)
+  })
+
   it('formats LargeTransfer with a threshold', () => {
     const rule: AlertRule = { type: 'LargeTransfer', threshold_xlm: 1000 }
     expect(formatRuleSummary(rule)).toBe('>= 1000 XLM')

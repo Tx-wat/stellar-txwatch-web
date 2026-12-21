@@ -11,6 +11,10 @@ interface AlertRuleBadgeProps {
   name?: string
 }
 
+/** Styling used for rule types the catalogue does not know about (never render blank). */
+const UNKNOWN_STYLE = 'bg-zinc-700/40 text-zinc-300 border-zinc-600'
+const UNKNOWN_DESCRIPTION = 'Unrecognised alert rule type'
+
 const styles: Record<AlertRuleType, string> = {
   LargeTransfer: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
   AdminFunctionCalled: 'bg-red-500/20 text-red-400 border-red-500/30',
@@ -52,12 +56,16 @@ const descriptions: Record<AlertRuleType, string> = {
 
 let tooltipIdCounter = 0
 
-export default function AlertRuleBadge({ type, asset }: AlertRuleBadgeProps) {
+export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProps) {
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipId] = useState(() => `alert-rule-tooltip-${++tooltipIdCounter}`)
 
-  const baseDescription =
-    type === 'LargeTransfer' && asset
+  const known = Object.prototype.hasOwnProperty.call(labels, type)
+  const label = known ? labels[type] : String(type)
+  const style = known ? styles[type] : UNKNOWN_STYLE
+  const baseDescription = !known
+    ? UNKNOWN_DESCRIPTION
+    : type === 'LargeTransfer' && asset
       ? 'Alert when a transfer exceeds the specified token threshold'
       : descriptions[type]
   const description = name ? `"${name}" — ${baseDescription}` : baseDescription
@@ -68,13 +76,13 @@ export default function AlertRuleBadge({ type, asset }: AlertRuleBadgeProps) {
         tabIndex={0}
         role="img"
         aria-describedby={tooltipId}
-        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${styles[type]}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${style}`}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
         onFocus={() => setShowTooltip(true)}
         onBlur={() => setShowTooltip(false)}
       >
-        {labels[type]}
+        {label}
       </span>
       {showTooltip && (
         <div
