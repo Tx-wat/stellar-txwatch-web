@@ -10,6 +10,8 @@ import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
+import NetworkHealthTiles from '@/components/NetworkHealthTiles'
+import StorageQuotaBanner from '@/components/StorageQuotaBanner'
 import { Network } from '@/types'
 
 const NetworkPie = dynamic(() => import('@/components/NetworkPie'), {
@@ -92,6 +94,8 @@ export default function DashboardPage() {
         </Link>
       </div>
 
+      <StorageQuotaBanner />
+
       {/* Stats bar */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <Link href="/contracts" className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 hover:border-zinc-600 transition-colors">
@@ -173,6 +177,9 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Network health */}
+      <NetworkHealthTiles />
 
       {/* Contract list */}
       {contracts.length === 0 ? (
