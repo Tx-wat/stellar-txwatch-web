@@ -11,8 +11,12 @@ export interface StorageErrorContext {
 
 const errorHandlers: StorageErrorHandler[] = []
 
-export function onStorageError(handler: StorageErrorHandler): void {
+export function onStorageError(handler: StorageErrorHandler): () => void {
   errorHandlers.push(handler)
+  return () => {
+    const index = errorHandlers.indexOf(handler)
+    if (index !== -1) errorHandlers.splice(index, 1)
+  }
 }
 
 export function clearStorageErrorHandlers(): void {
@@ -46,10 +50,6 @@ function isDevelopment(): boolean {
 export function emitStorageError(ctx: StorageErrorContext): void {
   const debugEnabled =
     typeof process !== 'undefined' && process.env.DEBUG_STORAGE === 'true'
-export function emitStorageError(ctx: StorageErrorContext): void {
-  const isDev = env.NODE_ENV !== 'production';
-  const debugEnabled = env.DEBUG_STORAGE;
-
   if (isDevelopment() || debugEnabled) {
     console.warn(
       `[storage] Parse error for key "${ctx.key}" at ${ctx.timestamp}:`,

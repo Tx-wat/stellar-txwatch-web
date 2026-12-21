@@ -10,7 +10,15 @@ import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
 import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
+import { onStorageError } from '@/lib/storageLogger'
+import {
+  ALERT_FEED_ERROR_COPY,
+  classifyAlertStorageError,
+  summarizeErrorClasses,
+  type AlertFeedErrorClass,
+  type AlertFeedState,
+} from '@/lib/alertFeedState'
 
 /** Exports the provided alerts as a CSV file download. */
 function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<string, WatchedContract>) {
@@ -48,7 +56,8 @@ function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<strin
 export default function GlobalAlertsPage() {
   const { contracts } = useContracts()
   const [allAlerts, setAllAlerts] = useState<AlertPayload[]>([])
-  const [mounted, setMounted] = useState(false)
+  const [feed, setFeed] = useState<AlertFeedState>({ status: 'loading' })
+  const [reloadTick, setReloadTick] = useState(0)
   const [searchHash, setSearchHash] = useState('')
   const [selectedNetwork, setSelectedNetwork] = useState<Network | 'all'>('all')
   const [selectedContract, setSelectedContract] = useState<string>('all')
@@ -57,9 +66,21 @@ export default function GlobalAlertsPage() {
   const [snoozeTick, setSnoozeTick] = useState(0)
   useEffect(() => {
     const loadAlerts = () => {
-      const alerts = loadAllAlerts()
-      setAllAlerts(alerts)
-      setMounted(true)
+      // Storage reports read failures through the logger; collect those for this load only.
+      const errorClasses: AlertFeedErrorClass[] = []
+      const stop = onStorageError((ctx) => {
+        const cls = classifyAlertStorageError(ctx)
+        if (cls) errorClasses.push(cls)
+      })
+      try {
+        setAllAlerts(getAllAlerts())
+        setFeed({ status: 'loaded', errorClass: summarizeErrorClasses(errorClasses) })
+      } catch {
+        setAllAlerts([])
+        setFeed({ status: 'loaded', errorClass: 'transient' })
+      } finally {
+        stop()
+      }
     }
     loadAlerts()
 
@@ -68,7 +89,7 @@ export default function GlobalAlertsPage() {
     })
     const unsubSnooze = onSnoozesChange(() => setSnoozeTick((v) => v + 1))
     return () => { unsubscribe(); unsubSnooze() }
-  }, [])
+  }, [reloadTick])
 
   // Re-evaluate snooze expiry periodically so suppressed entries restore silently.
   useEffect(() => {
@@ -123,7 +144,24 @@ export default function GlobalAlertsPage() {
     return ['all', ...Object.keys(lastAlertTimes)]
   }, [lastAlertTimes])
 
-  if (!mounted) return null
+  if (feed.status === 'loading') {
+    return (
+      <div className="space-y-8" data-testid="alerts-feed-loading" aria-busy="true">
+        <div className="space-y-2">
+          <div className="h-7 w-56 rounded bg-zinc-800 animate-pulse" />
+          <div className="h-4 w-80 max-w-full rounded bg-zinc-800/70 animate-pulse" />
+        </div>
+        <div className="space-y-4">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-20 rounded-xl border border-zinc-800 bg-zinc-900 animate-pulse" />
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  // Unreadable or unavailable storage replaces the empty-state message: "no alerts" would be misleading.
+  const suppressEmptyState = feed.errorClass === 'unreadable' || feed.errorClass === 'transient'
 
   return (
     <div className="space-y-8">
@@ -232,8 +270,12 @@ export default function GlobalAlertsPage() {
         </div>
       </div>
 
+      {feed.errorClass && (
+        <AlertFeedErrorBanner errorClass={feed.errorClass} onRetry={() => setReloadTick((v) => v + 1)} />
+      )}
+
       {/* Alert Feed */}
-      {filteredAlerts.length === 0 ? (
+      {filteredAlerts.length === 0 && !suppressEmptyState ? (
         <div className="flex items-center justify-center min-h-[60vh]">
           <div className="text-center space-y-4 max-w-sm">
             <div className="flex justify-center">
@@ -305,12 +347,36 @@ export default function GlobalAlertsPage() {
   )
 }
 
-function loadAllAlerts(): AlertPayload[] {
-  if (typeof window === 'undefined') return []
-  try {
-    return JSON.parse(window.localStorage.getItem(STORAGE_KEYS.ALERTS) ?? '[]')
-  } catch {
-    return []
-  }
-}
+function AlertFeedErrorBanner({
+  errorClass,
+  onRetry,
+}: {
+  errorClass: AlertFeedErrorClass
+  onRetry: () => void
+}) {
+  const copy = ALERT_FEED_ERROR_COPY[errorClass]
+  const actionClass =
+    'self-start sm:self-auto inline-flex items-center px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors'
+  return (
+    <div
+      role="alert"
+      data-testid="alerts-feed-error"
+      data-error-class={errorClass}
+      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-700/60 bg-amber-950/30 p-4"
+    >
+      <div className="space-y-1">
+        <p className="font-medium text-amber-200">{copy.title}</p>
+        <p className="text-sm text-zinc-400">{copy.body}</p>
+      </div>
+      {copy.action === 'retry' ? (
+        <button type="button" onClick={onRetry} className={actionClass}>
+          Retry
+        </button>
+      ) : (
+        <Link href="/settings#storage" className={actionClass}>
+          Open storage diagnostics
+        </Link>
+      )}
+    </div>
+  )
 }
