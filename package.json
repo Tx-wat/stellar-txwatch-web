@@ -4,8 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/validate-env.mjs",
     "build": "next build",
-    "analyze": "ANALYZE=true next build",
+    "analyze": "npm run prebuild && ANALYZE=true next build",
     "size": "size-limit",
     "start": "next start",
     "lint": "next lint",

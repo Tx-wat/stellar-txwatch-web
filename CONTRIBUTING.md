@@ -68,6 +68,14 @@ Each job has a timeout (`timeout-minutes`) so a hung runner cannot run up cost: 
 30 minutes for lint, type-check and build, and 20 minutes for the bundle-size check. If a job legitimately
 needs longer, raise its timeout in the same pull request and say why.
 
+## Build-time environment check
+
+`npm run build` runs `prebuild` first (`scripts/validate-env.mjs`), which loads `lib/env.ts` and fails with a
+readable list of invalid variables before compilation starts. `next.config.mjs` does not validate the
+environment and does not import the bundle analyzer unless `ANALYZE=true`, so the config loads without
+dev-only packages. `lib/env.ts` still validates when the app compiles, so `next build` run directly also fails
+on bad values.
+
 ## Bundle size budgets
 
 Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
