@@ -1,3 +1,5 @@
+import { formatFixed } from '@/lib/locale'
+
 export type KnownAsset = 'XLM' | 'USDC' | 'native'
 
 const ASSET_DECIMALS: Record<string, number> = {
@@ -20,30 +22,27 @@ function labelFor(asset: string): string {
   return asset === 'native' ? 'XLM' : asset.toUpperCase()
 }
 
+/**
+ * Formats an amount with the asset's precision. `locale` is an optional BCP 47
+ * tag that controls the decimal and grouping separators. Precision rules are the
+ * same for every locale.
+ */
 export function formatAmount(
   raw: string | number | null | undefined,
   asset: string = 'XLM',
   stroops = false,
   decimals?: number,
+  locale?: string,
 ): string {
-  const num = typeof raw === 'string' ? parseFloat(raw) : raw
+  // A missing amount renders as a dash, never as "NaN" (#647).
+  const num = raw == null ? NaN : typeof raw === 'string' ? parseFloat(raw) : raw
   if (!isFinite(num)) return `— ${labelFor(asset)}`
 
   // When `stroops` is set the caller is passing raw base units. An explicit
   // `decimals` value is the token's base-unit exponent, so it is the divisor.
   const baseUnitExponent = resolveDecimals(asset, decimals)
   const value = stroops ? num / 10 ** baseUnitExponent : num
-  return `${value.toFixed(baseUnitExponent)} ${labelFor(asset)}`
-  // A missing amount renders as a dash, never as "NaN" (#647).
-  const num = raw == null ? NaN : typeof raw === 'string' ? parseFloat(raw) : raw;
-  if (!isFinite(num)) return `— ${asset}`;
-  const resolvedDecimals =
-    decimals !== undefined && isFinite(decimals) && decimals >= 0
-      ? Math.floor(decimals)
-      : ASSET_DECIMALS[asset.toUpperCase()] ?? DEFAULT_DECIMALS;
-  const value    = stroops ? num / 1e7 : num;
-  const label    = asset === 'native' ? 'XLM' : asset.toUpperCase();
-  return `${value.toFixed(resolvedDecimals)} ${label}`;
+  return `${formatFixed(value, baseUnitExponent, locale)} ${labelFor(asset)}`
 }
 
 export function formatAmountValue(
@@ -51,8 +50,9 @@ export function formatAmountValue(
   asset: string = 'XLM',
   stroops = false,
   decimals?: number,
+  locale?: string,
 ): string {
-  return formatAmount(raw, asset, stroops, decimals).split(' ')[0]
+  return formatAmount(raw, asset, stroops, decimals, locale).split(' ')[0]
 }
 
 export function isZeroAmount(raw: string | number): boolean {
@@ -65,6 +65,7 @@ export function formatAmountCompact(
   asset: string = 'XLM',
   stroops = false,
   decimals?: number,
+  locale?: string,
 ): string {
   const num = typeof raw === 'string' ? parseFloat(raw) : raw
   if (!isFinite(num)) return `— ${labelFor(asset)}`
@@ -75,7 +76,7 @@ export function formatAmountCompact(
 
   // Compact display always keeps two digits, independent of the token's
   // base-unit precision.
-  if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M ${label}`
-  if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(2)}K ${label}`
-  return `${value.toFixed(2)} ${label}`
+  if (Math.abs(value) >= 1_000_000) return `${formatFixed(value / 1_000_000, 2, locale)}M ${label}`
+  if (Math.abs(value) >= 1_000) return `${formatFixed(value / 1_000, 2, locale)}K ${label}`
+  return `${formatFixed(value, 2, locale)} ${label}`
 }

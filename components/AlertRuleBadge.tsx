@@ -22,6 +22,7 @@ export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   InsufficientFunds: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
   SourceAccountMatch: 'bg-teal-500/20 text-teal-400 border-teal-500/30',
   TimeWindow: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
+  LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
 }
 
 export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
@@ -35,6 +36,7 @@ export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   InsufficientFunds: 'Insufficient Funds',
   SourceAccountMatch: 'Source Account',
   TimeWindow: 'Time Window',
+  LedgerSequenceRange: 'Ledger Range',
 }
 
 const descriptions: Record<AlertRuleType, string> = {
@@ -48,11 +50,12 @@ const descriptions: Record<AlertRuleType, string> = {
   InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
   SourceAccountMatch: 'Alert when a transaction originates from a specific account',
   TimeWindow: 'Alert only when transactions occur within specified hours or days',
+  LedgerSequenceRange: "Alert when the transaction's ledger sequence falls within a configured range",
 }
 
 let tooltipIdCounter = 0
 
-export default function AlertRuleBadge({ type, asset }: AlertRuleBadgeProps) {
+export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProps) {
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipId] = useState(() => `alert-rule-tooltip-${++tooltipIdCounter}`)
 
