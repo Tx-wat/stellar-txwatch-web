@@ -84,7 +84,7 @@ export async function deleteContractFromApi(id: string): Promise<void> {
  * Pings the txwatch-core health endpoint with the stored API key.
  * Falls back to the root path when /health is not exposed.
  */
-export async function testApiConnection(): Promise<{
+export async function testApiConnection(signal?: AbortSignal): Promise<{
   ok: boolean
   status: number
   message: string
@@ -97,14 +97,23 @@ export async function testApiConnection(): Promise<{
     }
   }
 
+  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let requestSignal = signal
+  if (!requestSignal) {
+    const controller = new AbortController()
+    timeoutId = setTimeout(() => controller.abort(), 10000)
+    requestSignal = controller.signal
+  }
+
   try {
     const headers = new Headers({ 'Content-Type': 'application/json' })
     for (const [name, value] of Object.entries(getAuthHeaders())) {
       headers.set(name, value)
     }
 
-    const res = await fetch(`${BASE_URL}/health`, { headers })
-    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers }) : res
+    const res = await fetch(`${BASE_URL}/health`, { headers, signal: requestSignal })
+    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers, signal: requestSignal }) : res
     const ok = target.ok
     return {
       ok,
@@ -116,11 +125,73 @@ export async function testApiConnection(): Promise<{
           : `Server returned ${target.status}`,
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, status: 0, message: 'Connection timed out' }
+    }
     return {
       ok: false,
       status: 0,
       message: error instanceof Error ? error.message : 'Connection failed',
     }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
+  }
+}
+
+/**
+ * Pings the core engine's SSE stream endpoint's /health path (mirroring
+ * testApiConnection's own convention) to verify the configured stream URL
+ * and bearer token are reachable. There is no dedicated "stream info"
+ * endpoint defined anywhere in this codebase today, so this is a best-effort
+ * reachability check, not a confirmed protocol handshake.
+ */
+export async function testStreamConnection(
+  streamUrl: string,
+  streamToken: string,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; status: number; message: string }> {
+  if (!streamUrl) {
+    return { ok: false, status: 0, message: 'Stream URL is not configured' }
+  }
+  if (!isValidUrl(streamUrl)) {
+    return { ok: false, status: 0, message: 'Stream URL must be a valid http or https URL' }
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let requestSignal = signal
+  if (!requestSignal) {
+    const controller = new AbortController()
+    timeoutId = setTimeout(() => controller.abort(), 10000)
+    requestSignal = controller.signal
+  }
+
+  try {
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    if (streamToken) headers.set('Authorization', `Bearer ${streamToken}`)
+
+    const base = streamUrl.replace(/\/$/, '')
+    const res = await fetch(`${base}/health`, { headers, signal: requestSignal })
+    const target = res.status === 404 ? await fetch(base, { headers, signal: requestSignal }) : res
+    return {
+      ok: target.ok,
+      status: target.status,
+      message: target.ok
+        ? `Stream reachable (${target.status})`
+        : res.status === 404
+          ? `Stream reachable but returned ${target.status}`
+          : `Stream returned ${target.status}`,
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return { ok: false, status: 0, message: 'Connection timed out' }
+    }
+    return {
+      ok: false,
+      status: 0,
+      message: error instanceof Error ? error.message : 'Connection failed',
+    }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
   }
 }
 

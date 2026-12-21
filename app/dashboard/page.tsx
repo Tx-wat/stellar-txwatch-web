@@ -12,7 +12,7 @@ import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
 import NetworkHealthTiles from '@/components/NetworkHealthTiles'
 import StorageQuotaBanner from '@/components/StorageQuotaBanner'
-import { Network } from '@/types'
+import { Network, WatchedContract } from '@/types'
 import { selectContractCountsByGroup, selectContractCountsByNetwork } from '@/lib/alertSelectors'
 import { useMemo } from 'react'
 
@@ -38,7 +38,7 @@ function useGridColumns() {
 }
 
 export default function DashboardPage() {
-  const { contracts, loading } = useContracts()
+  const { contracts, loading, update } = useContracts()
   const alertsToday = useTodayAlertCount()
   const lastAlertTimes = useLastAlertTimes()
   const cols = useGridColumns()
@@ -51,8 +51,34 @@ export default function DashboardPage() {
     scrollMargin: gridRef.current?.offsetTop ?? 0,
   })
 
-  const activeContracts = contracts.filter((c) => c.enabled).length
-  const pausedContracts = contracts.length - activeContracts
+  // #743: paused-contracts widget. Resumed ids are hidden immediately
+  // (optimistic) and only removed from this set if the storage write throws.
+  const [optimisticResumedIds, setOptimisticResumedIds] = useState<Set<string>>(new Set())
+  const [resumeError, setResumeError] = useState<string | null>(null)
+  const [pausedExpanded, setPausedExpanded] = useState(false)
+
+  function handleResumeContract(contract: WatchedContract) {
+    setOptimisticResumedIds((prev) => new Set(prev).add(contract.id))
+    setResumeError(null)
+    try {
+      update({ ...contract, enabled: true, updated_at: Date.now() })
+    } catch (err) {
+      setOptimisticResumedIds((prev) => {
+        const next = new Set(prev)
+        next.delete(contract.id)
+        return next
+      })
+      setResumeError(`Couldn't resume "${contract.label}" — ${err instanceof Error ? err.message : 'storage write failed'}.`)
+    }
+  }
+
+  const pausedContractsList = useMemo(
+    () => contracts.filter((c) => c.enabled === false && !optimisticResumedIds.has(c.id)),
+    [contracts, optimisticResumedIds]
+  )
+
+  const activeContracts = contracts.length - pausedContractsList.length
+  const pausedContracts = pausedContractsList.length
   const activeWebhooks = contracts.filter((c) => c.webhook_url).length
   const activeRules = contracts.reduce((sum, c) => sum + c.rules.length, 0)
   const networkCounts = useMemo(() => selectContractCountsByNetwork(contracts), [contracts])
@@ -172,6 +198,42 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Paused contracts widget (#743) */}
+      {pausedContractsList.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-zinc-100">Paused contracts ({pausedContractsList.length})</h2>
+            {pausedContractsList.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setPausedExpanded((v) => !v)}
+                className="text-xs text-indigo-400 hover:text-indigo-300"
+              >
+                {pausedExpanded ? 'Show less' : `Show all ${pausedContractsList.length}`}
+              </button>
+            )}
+          </div>
+          {resumeError && <p className="text-xs text-red-400">{resumeError}</p>}
+          <ul className="divide-y divide-zinc-800">
+            {(pausedExpanded ? pausedContractsList : pausedContractsList.slice(0, 3)).map((c) => (
+              <li key={c.id} className="flex items-center justify-between py-2 gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <NetworkBadge network={c.network} />
+                  <span className="text-sm text-zinc-200 truncate">{c.label}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleResumeContract(c)}
+                  className="shrink-0 px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 transition-colors"
+                >
+                  Resume
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Network health */}
       <NetworkHealthTiles />

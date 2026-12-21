@@ -508,18 +508,3 @@ export async function fetchContractEvents(
     }
   }
 }
-
-/**
- * Validate a URL for use as a webhook endpoint.
- *
- * @param url - Candidate URL string.
- * @returns `true` only for valid HTTPS URLs.
- */
-export function isValidUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:'
-  } catch {
-    return false
-  }
-}

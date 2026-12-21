@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { NetworkSchema, AlertRuleTypeSchema } from '@/lib/schemas'
 import {
   NetworkSchema,
   AlertRuleTypeSchema,
@@ -8,6 +7,7 @@ import {
   AlertPayloadSchema,
   RuleTemplateSchema,
 } from '@/lib/schemas'
+import type { CredentialStorageMode } from '@/lib/credentialStorage'
 
 // Types are inferred from the zod schemas in lib/schemas.ts, which are the
 // single source of truth for both compile-time types and runtime validation.
@@ -35,6 +35,12 @@ export interface AppSettings {
   pushNotification?: boolean
   /** Per-event browser notification opt-ins. Defaults preserve legacy pushNotification behavior. */
   notificationEvents?: NotificationEventToggles
+  /** Mirrors the credential storage mode actually persisted via lib/credentialStorage. */
+  apiKeyStorageMode?: CredentialStorageMode
+  /** Mirrors the credential storage mode actually persisted via lib/credentialStorage. */
+  streamTokenStorageMode?: CredentialStorageMode
+  /** Core engine's SSE stream endpoint base URL (http/https), e.g. http://localhost:8081. */
+  streamUrl?: string
 }
 
 /** Alert rule configuration for monitoring contract events.
