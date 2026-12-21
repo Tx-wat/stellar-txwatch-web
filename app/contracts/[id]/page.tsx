@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, usePathname, useSearchParams } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule, Network } from '@/types'
 import {
   getContract,
@@ -147,26 +147,38 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
 
 
-  // Tab navigation (issue #629): Overview / Alert Rules / Webhook History,
-  // persisted in the URL hash so a reload or shared link keeps the tab.
+  // Tab navigation (issue #629/#779): Overview / Alert Rules / Webhook History.
+  // Active tab is driven by the `?tab=` query param so deep links and
+  // back/forward navigation work. Invalid values fall back to "overview".
   const TABS = [
     { id: 'overview', label: 'Overview' },
     { id: 'rules', label: 'Alert Rules' },
     { id: 'webhooks', label: 'Webhook History' },
   ] as const
   type TabId = (typeof TABS)[number]['id']
-  const [activeTab, setActiveTab] = useState<TabId>('overview')
+  const TAB_IDS = TABS.map((t) => t.id) as readonly string[]
+  const isTabId = (value: string | null): value is TabId =>
+    !!value && TAB_IDS.includes(value)
 
-  useEffect(() => {
-    const fromHash = window.location.hash.replace('#', '')
-    if (TABS.some((t) => t.id === fromHash)) {
-      setActiveTab(fromHash as TabId)
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const activeTab: TabId = isTabId(tabParam) ? tabParam : 'overview'
+
+  function selectTab(id: TabId, mode: 'push' | 'replace' = 'push') {
+    const params = new URLSearchParams(searchParams.toString())
+    if (id === 'overview') {
+      params.delete('tab')
+    } else {
+      params.set('tab', id)
     }
-  }, [])
-
-  function selectTab(id: TabId) {
-    setActiveTab(id)
-    window.location.hash = id
+    const qs = params.toString()
+    const href = qs ? `${pathname}?${qs}` : pathname
+    if (mode === 'replace') {
+      router.replace(href, { scroll: false })
+    } else {
+      router.push(href, { scroll: false })
+    }
   }
 
   function handleTabKeyDown(e: KeyboardEvent, index: number) {
