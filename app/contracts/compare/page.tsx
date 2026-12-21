@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, AlertPayload } from '@/types'
-import { getContracts, getAlerts, onAlertsChange, onContractsChange } from '@/lib/storage'
+import { useContractFeed, useAlertFeed } from '@/hooks/useFeedData'
 import { selectSharedTimestamps, selectUniqueAlerts } from '@/lib/alertSelectors'
 import WebhookLog from '@/components/WebhookLog'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -18,13 +18,11 @@ function CompareViewContent() {
   const paramA = searchParams?.get('a') ?? ''
   const paramB = searchParams?.get('b') ?? ''
 
-  const [contracts, setContracts] = useState<WatchedContract[]>([])
+  const { data: contracts, state: contractsState } = useContractFeed()
   const [selectedA, setSelectedA] = useState<string>(paramA)
   const [selectedB, setSelectedB] = useState<string>(paramB)
-  const [alertsA, setAlertsA] = useState<AlertPayload[]>([])
-  const [alertsB, setAlertsB] = useState<AlertPayload[]>([])
   const [syncScroll, setSyncScroll] = useState(true)
-  const [mounted, setMounted] = useState(false)
+  const mounted = contractsState !== 'loading'
 
   const scrollRefA = useRef<HTMLDivElement>(null)
   const scrollRefB = useRef<HTMLDivElement>(null)
@@ -32,14 +30,6 @@ function CompareViewContent() {
 
   useEffect(() => {
     document.title = 'Compare Contracts · TxWatch'
-    const loaded = getContracts()
-    setContracts(loaded)
-    setMounted(true)
-
-    const unsubContracts = onContractsChange(() => {
-      setContracts(getContracts())
-    })
-    return () => unsubContracts()
   }, [])
 
   // Sync URL query params into local selection state
@@ -76,24 +66,20 @@ function CompareViewContent() {
     [contracts, selectedB]
   )
 
-  // Load alerts for both contracts
-  useEffect(() => {
-    const loadAlertsForContract = (contract: WatchedContract | null, fallbackId: string): AlertPayload[] => {
-      if (!contract && !fallbackId) return []
-      const byId = contract ? getAlerts(contract.id) : []
-      const byContractId = contract ? getAlerts(contract.contract_id) : getAlerts(fallbackId)
-      return selectUniqueAlerts([...byId, ...byContractId])
-    }
-
-    const refresh = () => {
-      setAlertsA(loadAlertsForContract(contractA, selectedA))
-      setAlertsB(loadAlertsForContract(contractB, selectedB))
-    }
-
-    refresh()
-    const unsubAlerts = onAlertsChange(refresh)
-    return () => unsubAlerts()
-  }, [contractA, contractB, selectedA, selectedB])
+  // Alerts for both contracts, keyed by internal id and by contract address.
+  // Without a resolved contract, the raw selection is used as the address.
+  const alertsAById = useAlertFeed(contractA?.id)
+  const alertsAByAddress = useAlertFeed(contractA ? contractA.contract_id : selectedA || undefined)
+  const alertsBById = useAlertFeed(contractB?.id)
+  const alertsBByAddress = useAlertFeed(contractB ? contractB.contract_id : selectedB || undefined)
+  const alertsA = useMemo(
+    () => selectUniqueAlerts([...alertsAById.data, ...alertsAByAddress.data]),
+    [alertsAById.data, alertsAByAddress.data]
+  )
+  const alertsB = useMemo(
+    () => selectUniqueAlerts([...alertsBById.data, ...alertsBByAddress.data]),
+    [alertsBById.data, alertsBByAddress.data]
+  )
 
   // Compute shared timeline axis (descending order so newest timestamps are at the top)
   const sharedTimestamps = useMemo(() => {

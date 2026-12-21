@@ -4,13 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
-import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
+import { deleteContracts, saveContract, deleteContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
+import { useContractFeed } from '@/hooks/useFeedData'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
 import ContractListToolbar, { DisplayMode } from '@/components/ContractListToolbar'
@@ -96,8 +96,8 @@ export function handleContractGridKeyDown(
 export default function ContractsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [allContracts, setAllContracts] = useState<WatchedContract[]>([])
-  const [mounted, setMounted] = useState(false)
+  const { data: allContracts, state: contractsState, refresh: refreshContracts } = useContractFeed()
+  const mounted = contractsState !== 'loading'
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -106,7 +106,6 @@ export default function ContractsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
@@ -154,7 +153,6 @@ export default function ContractsPage() {
 
   useEffect(() => {
     document.title = 'Contracts · TxWatch'
-    setAllContracts(getContracts())
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
@@ -172,7 +170,6 @@ export default function ContractsPage() {
     } catch {
       // ignore
     }
-    setMounted(true)
   }, [])
 
   // Reset infinite scroll when the filtered/sorted dataset changes
@@ -216,7 +213,7 @@ export default function ContractsPage() {
   const handleDeleteSelected = () => {
     deleteContracts(list.selectedIds)
     list.clearSelection()
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   // Downloads only the selected contracts, in the same format as the full export (#653)
@@ -250,7 +247,7 @@ export default function ContractsPage() {
       const bundle = parseShareBundle(text)
       const report = importShareBundle(bundle)
       setBundleImportResult({ imported: report.imported, skipped: report.skipped, invalid: report.invalid })
-      setAllContracts(getContracts())
+      refreshContracts()
     } catch {
       setBundleImportResult({ imported: 0, skipped: 0, invalid: 1 })
     }
@@ -262,7 +259,7 @@ export default function ContractsPage() {
     if (!file) return
     const text = await file.text()
     setImportResult(importContractsFromCsv(text))
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   if (!mounted) return null

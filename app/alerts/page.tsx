@@ -3,8 +3,9 @@
 import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
-import { getAllAlerts, onAlertsChange } from '@/lib/storage'
+import { useAllAlertsFeed } from '@/hooks/useFeedData'
 import { selectAlertCountsByNetwork, selectAlertCountsByRuleType, selectLastAlertTimes } from '@/lib/alertSelectors'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import { WatchedContract, AlertPayload, Network } from '@/types'
 import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
@@ -36,8 +37,8 @@ function loadSavedCsvColumns(): AlertCsvColumnId[] {
 
 export default function GlobalAlertsPage() {
   const { contracts } = useContracts()
-  const [allAlerts, setAllAlerts] = useState<AlertPayload[]>([])
-  const [mounted, setMounted] = useState(false)
+  const { data: allAlerts, state: alertsState } = useAllAlertsFeed()
+  const mounted = alertsState !== 'loading'
   const [searchHash, setSearchHash] = useState('')
   const [selectedNetwork, setSelectedNetwork] = useState<Network | 'all'>('all')
   const [selectedContract, setSelectedContract] = useState<string>('all')
@@ -55,20 +56,7 @@ export default function GlobalAlertsPage() {
   }
 
   const [snoozeTick, setSnoozeTick] = useState(0)
-  useEffect(() => {
-    const loadAlerts = () => {
-      const alerts = loadAllAlerts()
-      setAllAlerts(alerts)
-      setMounted(true)
-    }
-    loadAlerts()
-
-    const unsubscribe = onAlertsChange(() => {
-      loadAlerts()
-    })
-    const unsubSnooze = onSnoozesChange(() => setSnoozeTick((v) => v + 1))
-    return () => { unsubscribe(); unsubSnooze() }
-  }, [])
+  useEffect(() => onSnoozesChange(() => setSnoozeTick((v) => v + 1)), [])
 
   // Re-evaluate snooze expiry periodically so suppressed entries restore silently.
   useEffect(() => {
@@ -343,14 +331,4 @@ export default function GlobalAlertsPage() {
       {/* Pagination would go here for large datasets */}
     </div>
   )
-}
-
-function loadAllAlerts(): AlertPayload[] {
-  if (typeof window === 'undefined') return []
-  try {
-    return JSON.parse(window.localStorage.getItem(STORAGE_KEYS.ALERTS) ?? '[]')
-  } catch {
-    return []
-  }
-}
 }
