@@ -106,6 +106,27 @@ If your change introduces or reverses an architectural decision, add a new ADR f
 - Keep PR descriptions, notes, and temporary scripts out of the repository. Use the PR body or an issue comment instead.
 - If you generate a local artifact that should never be tracked, add a matching ignore rule in `.gitignore` as part of the same change.
 
+## Pre-commit hook
+
+The `.husky/pre-commit` hook runs `lint-staged` on staged `*.ts` and `*.tsx` files only: ESLint with `--fix`,
+then Prettier. Both use on-disk caches under `node_modules/.cache/`, so repeat commits only re-process files
+that changed. CI runs the same lint and format checks and stays the authoritative gate.
+
+### Skipping the pre-commit hook
+
+Use the escape hatch only when the hook is blocking you for a reason unrelated to your change, for example a
+known-slow format pass or a broken local toolchain. Do not use it to avoid fixing lint errors.
+
+```sh
+SKIP_HOOKS=1 git commit -m "..."
+SKIP_HOOKS=1 SKIP_REASON="prettier cache corrupted, fixing in #123" git commit -m "..."
+```
+
+When `SKIP_HOOKS=1` is set, the hook prompts for a reason if none is given in `SKIP_REASON`. Each skip is
+appended to `.git/skipped-hooks.log` with a UTC timestamp and the reason. Run the lint and format checks
+yourself before pushing (`npx lint-staged` on the staged files, or `npm run lint`), because CI will fail the
+pull request otherwise.
+
 ## Pull requests
 
 - Keep PRs focused - one feature or fix per PR

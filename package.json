@@ -58,8 +58,8 @@
   },
   "lint-staged": {
     "*.{ts,tsx}": [
-      "eslint --fix",
-      "prettier --write"
+      "eslint --fix --cache --cache-location node_modules/.cache/eslint/",
+      "prettier --write --cache --cache-location node_modules/.cache/prettier/"
     ]
   }
 }
