@@ -53,6 +53,12 @@ export default function SettingsPage() {
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
 
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [notifyAlertFired, setNotifyAlertFired] = useState(true)
+  const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
+  const [notificationPermission, setNotificationPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default')
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
   // Hydrate stored key and settings on client mount
@@ -64,6 +70,16 @@ export default function SettingsPage() {
     }
     const settings = getSettings()
     setExplorerState(settings.explorer)
+    setSoundEnabled(!!settings.soundNotification)
+    setPushEnabled(!!settings.pushNotification)
+    const ev = settings.notificationEvents
+    setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
+    setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
+    } else {
+      setNotificationPermission('unsupported')
+    }
     setMounted(true)
   }, [])
 
@@ -357,22 +373,99 @@ export default function SettingsPage() {
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Send a browser notification when a new alert arrives via WebSocket. Your browser will request permission on the first alert.
+              Control browser notifications for alert events. Permission is requested only after a user action.
             </p>
           </div>
-          <label className="inline-flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={pushEnabled}
-              onChange={(e) => {
-                setPushEnabled(e.target.checked)
-                saveSettings({ pushNotification: e.target.checked })
-              }}
-              className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              aria-label="Enable browser push notifications"
-            />
-            <span className="text-sm text-zinc-300">Enable browser push notifications</span>
-          </label>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-zinc-400">Permission:</span>
+            <span
+              data-testid="notification-permission-state"
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border ${
+                notificationPermission === 'granted'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : notificationPermission === 'denied'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : 'bg-zinc-800 border-zinc-700 text-zinc-300'
+              }`}
+            >
+              {notificationPermission === 'default' ? 'Not requested' : notificationPermission}
+            </span>
+            {notificationPermission === 'default' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (typeof window === 'undefined' || !('Notification' in window)) {
+                    setNotificationPermission('unsupported')
+                    return
+                  }
+                  const perm = await Notification.requestPermission()
+                  setNotificationPermission(perm as 'granted' | 'denied' | 'default')
+                }}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 transition-colors"
+              >
+                Request permission
+              </button>
+            )}
+            {notificationPermission === 'denied' && (
+              <a
+                href="https://support.google.com/chrome/answer/3220216"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+              >
+                How to re-enable in browser settings
+              </a>
+            )}
+            {notificationPermission === 'unsupported' && (
+              <span className="text-xs text-zinc-500">This browser does not support notifications.</span>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-1">
+            <p className="text-sm font-medium text-zinc-300">Per-event opt-ins</p>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyAlertFired}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyAlertFired(next)
+                  const push = next || notifyDeliveryFailed
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: next, deliveryFailed: notifyDeliveryFailed },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on alert fired"
+              />
+              <span className="text-sm text-zinc-300">Alert fired (new alert received)</span>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyDeliveryFailed}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyDeliveryFailed(next)
+                  const push = notifyAlertFired || next
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: notifyAlertFired, deliveryFailed: next },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on delivery failed"
+              />
+              <span className="text-sm text-zinc-300">Delivery failed (webhook delivery error)</span>
+            </label>
+            <p className="text-xs text-zinc-500">
+              Browser notifications are sent only for enabled event types and only when permission is granted.
+            </p>
+          </div>
         </div>
       </div>
     </>
