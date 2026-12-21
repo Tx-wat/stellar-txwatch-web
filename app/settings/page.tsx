@@ -6,6 +6,7 @@ import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
+import TemplateLibrary from '@/components/TemplateLibrary'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
@@ -374,6 +375,8 @@ export default function SettingsPage() {
             <span className="text-sm text-zinc-300">Enable browser push notifications</span>
           </label>
         </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )
