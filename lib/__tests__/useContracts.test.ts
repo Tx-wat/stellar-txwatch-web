@@ -1,3 +1,4 @@
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 // @vitest-environment jsdom
 import { renderHook, act } from '@testing-library/react'
 import { createElement } from 'react'
@@ -5,7 +6,7 @@ import { renderToString } from 'react-dom/server'
 import { useContracts } from '@/hooks/useContracts'
 import { WatchedContract } from '@/types'
 
-const CONTRACTS_KEY = 'txwatch_contracts'
+const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
 
 function makeContract(overrides: Partial<WatchedContract> = {}): WatchedContract {
   return {

@@ -1,62 +1,23 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
-import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  type CredentialStorageMode,
+} from '@/lib/credentialStorage'
 import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
 import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
-
-const EXPLORERS: Array<{ id: ExplorerId; name: string; description: string }> = [
-  {
-    id: 'stellar-expert',
-    name: 'Stellar Expert',
-    description: 'Rich explorer with contract and transaction details.',
-  },
-  {
-    id: 'stellarchain',
-    name: 'StellarChain',
-    description: 'Alternative block explorer for the Stellar network.',
-  },
-  {
-    id: 'horizon',
-    name: 'Horizon (raw JSON)',
-    description: 'View the raw Horizon API response.',
-  },
-]
-
-/** Ping the configured backend's health endpoint with the current API key. */
-async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL
-  if (!baseUrl) return { ok: false, message: 'NEXT_PUBLIC_API_URL is not configured' }
-
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const apiKey = getApiKey()
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-
-  try {
-    let res = await fetch(`${baseUrl.replace(/\/$/, '')}/health`, { headers, signal })
-    if (res.status === 404) {
-      res = await fetch(baseUrl.replace(/\/$/, ''), { headers, signal })
-    }
-    return {
-      ok: res.ok,
-      message: res.ok
-        ? `Connected (${res.status})`
-        : `Server returned ${res.status}`,
-    }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err
-    return {
-      ok: false,
-      message: `Connection failed: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-}
 
 export default function SettingsPage() {
   const [mounted, setMounted] = useState(false)
@@ -67,8 +28,6 @@ export default function SettingsPage() {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
-  const [soundEnabled, setSoundEnabled] = useState(false)
-  const [pushEnabled, setPushEnabled] = useState(false)
 
   const [testStatus, setTestStatus] = useState<TestStatus>('idle')
   const [testMessage, setTestMessage] = useState<string | null>(null)
@@ -96,6 +55,7 @@ export default function SettingsPage() {
       setApiKeyState(stored)
       setInputKey(stored)
     }
+    setApiKeyStorageModeState(getApiKeyStorageMode())
     const settings = getSettings()
     setExplorerState(settings.explorer)
     setSoundEnabled(!!settings.soundNotification)
@@ -145,7 +105,7 @@ export default function SettingsPage() {
       : 'Move this API key to persistent local storage? It will remain after browser restarts.'
     if (!window.confirm(confirmation)) return
 
-    if (typeof setApiKeyStorageMode === 'function') setApiKeyStorageMode(mode)
+    setApiKeyStorageMode(mode)
     setApiKeyStorageModeState(mode)
     setToast({
       message: mode === 'session'
@@ -227,7 +187,7 @@ export default function SettingsPage() {
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
@@ -375,7 +335,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.

@@ -5,6 +5,29 @@ export interface DailyAlertBucket {
   count: number
 }
 
+/** Shared range-preset vocabulary for the dashboard and compare-view summaries. */
+export type AlertRangePreset = '24h' | '7d' | '30d' | 'all'
+
+export const ALERT_RANGE_PRESET_MS: Record<Exclude<AlertRangePreset, 'all'>, number> = {
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+  '30d': 30 * 24 * 60 * 60 * 1000,
+}
+
+export const ALERT_RANGE_PRESET_LABELS: Record<AlertRangePreset, string> = {
+  '24h': 'Last 24h',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+  all: 'All time',
+}
+
+/** Filters alerts to those within a preset window ending now. 'all' is a no-op passthrough. */
+export function selectAlertsInRange(alerts: AlertPayload[], preset: AlertRangePreset): AlertPayload[] {
+  if (preset === 'all') return alerts
+  const cutoff = Date.now() - ALERT_RANGE_PRESET_MS[preset]
+  return alerts.filter((a) => a.timestamp >= cutoff)
+}
+
 type AnyFn = (...args: unknown[]) => unknown
 
 function memoizeByArray<TArg extends object, TResult>(fn: (arg: TArg) => TResult): (arg: TArg) => TResult {

@@ -720,7 +720,7 @@ export default function NewContractPage() {
       </nav>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Add Contract</h1>
+          <h1 data-tour-new-contract-form className="text-2xl font-bold text-zinc-100">Add Contract</h1>
           <p className="text-sm text-zinc-500 mt-1">Register a Soroban contract to monitor</p>
         </div>
         <div>

@@ -11,11 +11,7 @@ interface AlertRuleBadgeProps {
   name?: string
 }
 
-/** Styling used for rule types the catalogue does not know about (never render blank). */
-const UNKNOWN_STYLE = 'bg-zinc-700/40 text-zinc-300 border-zinc-600'
-const UNKNOWN_DESCRIPTION = 'Unrecognised alert rule type'
-
-const styles: Record<AlertRuleType, string> = {
+export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   LargeTransfer: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
   AdminFunctionCalled: 'bg-red-500/20 text-red-400 border-red-500/30',
   AnyTransaction: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
@@ -26,9 +22,10 @@ const styles: Record<AlertRuleType, string> = {
   InsufficientFunds: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
   SourceAccountMatch: 'bg-teal-500/20 text-teal-400 border-teal-500/30',
   TimeWindow: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
+  LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
 }
 
-const labels: Record<AlertRuleType, string> = {
+export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   LargeTransfer: 'Large Transfer',
   AdminFunctionCalled: 'Admin Function',
   AnyTransaction: 'Any Transaction',
@@ -39,6 +36,7 @@ const labels: Record<AlertRuleType, string> = {
   InsufficientFunds: 'Insufficient Funds',
   SourceAccountMatch: 'Source Account',
   TimeWindow: 'Time Window',
+  LedgerSequenceRange: 'Ledger Range',
 }
 
 const descriptions: Record<AlertRuleType, string> = {
@@ -52,6 +50,7 @@ const descriptions: Record<AlertRuleType, string> = {
   InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
   SourceAccountMatch: 'Alert when a transaction originates from a specific account',
   TimeWindow: 'Alert only when transactions occur within specified hours or days',
+  LedgerSequenceRange: "Alert when the transaction's ledger sequence falls within a configured range",
 }
 
 let tooltipIdCounter = 0
@@ -76,13 +75,13 @@ export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProp
         tabIndex={0}
         role="img"
         aria-describedby={tooltipId}
-        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${style}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${ALERT_RULE_BADGE_STYLES[type]}`}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
         onFocus={() => setShowTooltip(true)}
         onBlur={() => setShowTooltip(false)}
       >
-        {label}
+        {ALERT_RULE_BADGE_LABELS[type]}
       </span>
       {showTooltip && (
         <div
