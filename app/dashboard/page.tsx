@@ -13,6 +13,8 @@ import ApiModeBadge from '@/components/ApiModeBadge'
 import NetworkHealthTiles from '@/components/NetworkHealthTiles'
 import StorageQuotaBanner from '@/components/StorageQuotaBanner'
 import { Network } from '@/types'
+import { selectContractCountsByGroup, selectContractCountsByNetwork } from '@/lib/alertSelectors'
+import { useMemo } from 'react'
 
 const NetworkPie = dynamic(() => import('@/components/NetworkPie'), {
   ssr: false,
@@ -53,18 +55,11 @@ export default function DashboardPage() {
   const pausedContracts = contracts.length - activeContracts
   const activeWebhooks = contracts.filter((c) => c.webhook_url).length
   const activeRules = contracts.reduce((sum, c) => sum + c.rules.length, 0)
-  const networkCounts = contracts.reduce<Record<Network, number>>((counts, contract) => {
-    counts[contract.network] = (counts[contract.network] ?? 0) + 1
-    return counts
-  }, {} as Record<Network, number>)
+  const networkCounts = useMemo(() => selectContractCountsByNetwork(contracts), [contracts])
   const networkSummary = (['mainnet', 'testnet', 'futurenet'] as Network[])
     .filter((network) => networkCounts[network])
     .map((network) => ({ network, count: networkCounts[network] }))
-  const groupCounts = contracts.reduce<Record<string, number>>((counts, contract) => {
-    const group = contract.group?.trim() || 'Ungrouped'
-    counts[group] = (counts[group] ?? 0) + 1
-    return counts
-  }, {} as Record<string, number>)
+  const groupCounts = useMemo(() => selectContractCountsByGroup(contracts), [contracts])
   const groupSummary = Object.entries(groupCounts).sort(([a], [b]) => {
     if (a === 'Ungrouped') return 1
     if (b === 'Ungrouped') return -1
