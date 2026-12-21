@@ -54,7 +54,7 @@ export const WatchedContractSchema = z
     instanceLiveUntilLedgerSeq: z.number().optional(),
     enabled: z.boolean().optional().default(true),
     group: z.string().optional(),
-    notes: z.string().max(1000).optional(),
+    notes: z.string().max(MAX_NOTES_LENGTH).optional(),
     tags: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
   })
   .passthrough()

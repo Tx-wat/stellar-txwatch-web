@@ -68,6 +68,14 @@ Each job has a timeout (`timeout-minutes`) so a hung runner cannot run up cost: 
 30 minutes for lint, type-check and build, and 20 minutes for the bundle-size check. If a job legitimately
 needs longer, raise its timeout in the same pull request and say why.
 
+## Build-time environment check
+
+`npm run build` runs `prebuild` first (`scripts/validate-env.mjs`), which loads `lib/env.ts` and fails with a
+readable list of invalid variables before compilation starts. `next.config.mjs` does not validate the
+environment and does not import the bundle analyzer unless `ANALYZE=true`, so the config loads without
+dev-only packages. `lib/env.ts` still validates when the app compiles, so `next build` run directly also fails
+on bad values.
+
 ## Bundle size budgets
 
 Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
@@ -90,6 +98,16 @@ To check locally, run `npm run build` followed by `npm run size`.
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
 
+## Constants
+
+Storage quotas, retention windows, caps, length limits and health-check thresholds live in
+[`lib/constants.ts`](./lib/constants.ts). Put any new bound there, and import it wherever it is used. Do not
+redefine it locally, including in schemas (`lib/schemas.ts`), storage code (`lib/storage.ts`) or forms.
+`lib/__tests__/constantsParity.test.ts` fails if a bounded constant is defined anywhere else or if a schema
+limit drifts from its constant. Add new names to its `BOUNDED_CONSTANTS` list when you add a bound.
+
+UI-only `maxLength` values on individual inputs are not part of this convention.
+
 ## Architecture decisions
 
 Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs/adr/README.md), using the MADR format. Read the existing ADRs before proposing changes in these areas:
@@ -105,6 +123,27 @@ If your change introduces or reverses an architectural decision, add a new ADR f
 - Do not commit build caches or generated artifacts such as `*.tsbuildinfo`; they are regenerated locally and in CI.
 - Keep PR descriptions, notes, and temporary scripts out of the repository. Use the PR body or an issue comment instead.
 - If you generate a local artifact that should never be tracked, add a matching ignore rule in `.gitignore` as part of the same change.
+
+## Pre-commit hook
+
+The `.husky/pre-commit` hook runs `lint-staged` on staged `*.ts` and `*.tsx` files only: ESLint with `--fix`,
+then Prettier. Both use on-disk caches under `node_modules/.cache/`, so repeat commits only re-process files
+that changed. CI runs the same lint and format checks and stays the authoritative gate.
+
+### Skipping the pre-commit hook
+
+Use the escape hatch only when the hook is blocking you for a reason unrelated to your change, for example a
+known-slow format pass or a broken local toolchain. Do not use it to avoid fixing lint errors.
+
+```sh
+SKIP_HOOKS=1 git commit -m "..."
+SKIP_HOOKS=1 SKIP_REASON="prettier cache corrupted, fixing in #123" git commit -m "..."
+```
+
+When `SKIP_HOOKS=1` is set, the hook prompts for a reason if none is given in `SKIP_REASON`. Each skip is
+appended to `.git/skipped-hooks.log` with a UTC timestamp and the reason. Run the lint and format checks
+yourself before pushing (`npx lint-staged` on the staged files, or `npm run lint`), because CI will fail the
+pull request otherwise.
 
 ## Pull requests
 
