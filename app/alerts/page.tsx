@@ -6,7 +6,8 @@ import { useContracts } from '@/hooks/useContracts'
 import { getAllAlerts, onAlertsChange } from '@/lib/storage'
 import { selectAlertCountsByNetwork, selectAlertCountsByRuleType, selectLastAlertTimes } from '@/lib/alertSelectors'
 import { WatchedContract, AlertPayload, Network } from '@/types'
-import { formatDate } from '@/lib/format'
+import { formatDate, formatRelativeTime } from '@/lib/format'
+import { useTimezoneOptional } from '@/components/TimezoneProvider'
 import { formatAmountValue } from '@/lib/formatAmount'
 import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -45,6 +46,15 @@ export default function GlobalAlertsPage() {
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
   const [showCsvColumns, setShowCsvColumns] = useState(false)
   const [csvColumns, setCsvColumns] = useState<AlertCsvColumnId[]>(() => loadSavedCsvColumns())
+  // Feed timestamps follow the app-wide UTC/local toggle so they agree with
+  // detail and log surfaces. Falls back to local formatting outside the provider.
+  const tz = useTimezoneOptional()
+  const tzMode = tz?.mode ?? 'local'
+  const formatAlertDate = tz?.formatDate ?? formatDate
+  const formatAlertTime = (timestamp: number): string =>
+    tzMode === 'utc'
+      ? new Date(timestamp).toLocaleTimeString('en-US', { timeZone: 'UTC' }) + ' UTC'
+      : new Date(timestamp).toLocaleTimeString()
 
   const toggleCsvColumn = (id: AlertCsvColumnId) => {
     setCsvColumns((prev) => {
@@ -361,9 +371,12 @@ export default function GlobalAlertsPage() {
                     </div>
                     <div className="min-w-0 sm:text-right">
                       <p className="text-[11px] uppercase tracking-wide text-zinc-500 sm:hidden">Time</p>
-                      <p className="text-zinc-300">{formatDate(alert.timestamp)}</p>
+                      <p className="text-zinc-300" title={tz?.isoString(alert.timestamp) ?? new Date(alert.timestamp).toISOString()}>
+                        {formatAlertDate(alert.timestamp)}
+                      </p>
                       <p className="text-xs text-zinc-500">
-                        {new Date(alert.timestamp).toLocaleTimeString()}
+                        {formatAlertTime(alert.timestamp)}
+                        <span className="text-zinc-600"> · {formatRelativeTime(alert.timestamp)}</span>
                       </p>
                     </div>
                   </div>
