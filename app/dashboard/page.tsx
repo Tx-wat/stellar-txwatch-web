@@ -12,6 +12,7 @@ import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
 import NetworkHealthTiles from '@/components/NetworkHealthTiles'
 import StorageQuotaBanner from '@/components/StorageQuotaBanner'
+import ContractStatusStrip from '@/components/ContractStatusStrip'
 import { Network } from '@/types'
 import { selectContractCountsByGroup, selectContractCountsByNetwork } from '@/lib/alertSelectors'
 import { useMemo } from 'react'
@@ -172,6 +173,9 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Registration completeness */}
+      <ContractStatusStrip contracts={contracts} />
 
       {/* Network health */}
       <NetworkHealthTiles />
