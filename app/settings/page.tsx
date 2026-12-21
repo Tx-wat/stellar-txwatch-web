@@ -1,49 +1,31 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
-import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  type CredentialStorageMode,
+} from '@/lib/credentialStorage'
 import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
+import SettingsSectionNav from '@/components/SettingsSectionNav'
+import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
-
-/** Ping the configured backend's health endpoint with the current API key. */
-async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL
-  if (!baseUrl) return { ok: false, message: 'NEXT_PUBLIC_API_URL is not configured' }
-
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const apiKey = getApiKey()
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-
-  try {
-    let res = await fetch(`${baseUrl.replace(/\/$/, '')}/health`, { headers, signal })
-    if (res.status === 404) {
-      res = await fetch(baseUrl.replace(/\/$/, ''), { headers, signal })
-    }
-    return {
-      ok: res.ok,
-      message: res.ok
-        ? `Connected (${res.status})`
-        : `Server returned ${res.status}`,
-    }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err
-    return {
-      ok: false,
-      message: `Connection failed: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-}
 
 export default function SettingsPage() {
   const [mounted, setMounted] = useState(false)
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
   const [revealed, setRevealed] = useState(false)
+  const [apiKeyStorageMode, setApiKeyStorageModeState] = useState<CredentialStorageMode>('local')
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
@@ -54,6 +36,17 @@ export default function SettingsPage() {
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
 
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [soundPreset, setSoundPreset] = useState(DEFAULT_SOUND_PRESET)
+  const [soundVolume, setSoundVolume] = useState(DEFAULT_SOUND_VOLUME)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [notifyAlertFired, setNotifyAlertFired] = useState(true)
+  const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
+  const [notificationPermission, setNotificationPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default')
+
+  const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
+  const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
   // Hydrate stored key and settings on client mount
@@ -63,8 +56,22 @@ export default function SettingsPage() {
       setApiKeyState(stored)
       setInputKey(stored)
     }
+    setApiKeyStorageModeState(getApiKeyStorageMode())
     const settings = getSettings()
     setExplorerState(settings.explorer)
+    setSoundEnabled(!!settings.soundNotification)
+    setSoundPreset(normalizeSoundPreset(settings.soundPreset))
+    setSoundVolume(clampVolume(settings.soundVolume))
+    setPushEnabled(!!settings.pushNotification)
+    const ev = settings.notificationEvents
+    setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
+    setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
+    } else {
+      setNotificationPermission('unsupported')
+    }
+    setStorageUsage(getStorageUsage())
     setMounted(true)
   }, [])
 
@@ -83,13 +90,30 @@ export default function SettingsPage() {
       return
     }
     setSaving(true)
-    setApiKey(trimmed)
+    setApiKey(trimmed, apiKeyStorageMode)
     setApiKeyState(trimmed)
     setSaving(false)
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
     setToast({ message: 'API key saved', type: 'success' })
+  }
+
+  function handleStorageModeChange(mode: CredentialStorageMode) {
+    if (mode === apiKeyStorageMode) return
+    const confirmation = mode === 'session'
+      ? 'Move this API key to session storage? It will be removed when you close this tab.'
+      : 'Move this API key to persistent local storage? It will remain after browser restarts.'
+    if (!window.confirm(confirmation)) return
+
+    setApiKeyStorageMode(mode)
+    setApiKeyStorageModeState(mode)
+    setToast({
+      message: mode === 'session'
+        ? 'API key moved to session storage'
+        : 'API key moved to local storage',
+      type: 'success',
+    })
   }
 
   function handleClear() {
@@ -148,6 +172,8 @@ export default function SettingsPage() {
           <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
         </div>
 
+        <SettingsSectionNav />
+
         {/* API Mode banner */}
         <div className={`rounded-lg border px-4 py-3 text-sm ${
           apiConfigured
@@ -164,13 +190,40 @@ export default function SettingsPage() {
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Stored locally in your browser under <code className="text-zinc-400 font-mono">txwatch_api_key</code>.
-              Sent as a Bearer token on every request to the txwatch-core API.
+              Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
+              session storage is removed when this tab closes.
             </p>
           </div>
+
+          <fieldset>
+            <legend className="block text-sm font-medium text-zinc-300 mb-1.5">Credential storage</legend>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="API key storage mode">
+              {(['local', 'session'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={apiKeyStorageMode === mode}
+                  onClick={() => handleStorageModeChange(mode)}
+                  className={`px-3 py-2 rounded-lg border text-sm transition-colors ${
+                    apiKeyStorageMode === mode
+                      ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {mode === 'local' ? 'Local storage' : 'Session storage'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">
+              {apiKeyStorageMode === 'session'
+                ? 'Active mode: Session — this key is cleared when the tab closes.'
+                : 'Active mode: Local — this key persists across browser restarts.'}
+            </p>
+          </fieldset>
 
           {apiKey && !editing ? (
             <>
@@ -257,7 +310,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Explorer Preference card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="explorer" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -285,7 +338,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.
@@ -334,11 +387,11 @@ export default function SettingsPage() {
         </div>
 
         {/* Sound Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="sound" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Play a short audio tone when a new alert arrives via WebSocket.
+              Play a short audio tone when a new alert arrives. Choose a tone and volume that fit your workspace.
             </p>
           </div>
           <label className="inline-flex items-center gap-3 cursor-pointer">
@@ -354,30 +407,210 @@ export default function SettingsPage() {
             />
             <span className="text-sm text-zinc-300">Enable sound notifications</span>
           </label>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Sound</span>
+              <select
+                value={soundPreset}
+                onChange={(e) => {
+                  const next = normalizeSoundPreset(e.target.value)
+                  setSoundPreset(next)
+                  saveSettings({ soundPreset: next })
+                }}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert sound preset"
+              >
+                {ALERT_SOUND_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label} — {p.description}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">
+                Volume <span className="text-zinc-500 font-normal">({Math.round(soundVolume * 100)}%)</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(soundVolume * 100)}
+                onChange={(e) => {
+                  const next = clampVolume(Number(e.target.value) / 100)
+                  setSoundVolume(next)
+                  saveSettings({ soundVolume: next })
+                }}
+                className="w-full accent-indigo-500"
+                aria-label="Alert sound volume"
+              />
+            </label>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => { void playAlertSound({ preset: soundPreset, volume: soundVolume }) }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Preview alert sound"
+            >
+              Preview sound
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Preview uses your selected tone and volume. Sound is played only on a user action or when alerts arrive.
+            </p>
+          </div>
         </div>
 
         {/* Push Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="push" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Send a browser notification when a new alert arrives via WebSocket. Your browser will request permission on the first alert.
+              Control browser notifications for alert events. Permission is requested only after a user action.
             </p>
           </div>
-          <label className="inline-flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={pushEnabled}
-              onChange={(e) => {
-                setPushEnabled(e.target.checked)
-                saveSettings({ pushNotification: e.target.checked })
-              }}
-              className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              aria-label="Enable browser push notifications"
-            />
-            <span className="text-sm text-zinc-300">Enable browser push notifications</span>
-          </label>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-zinc-400">Permission:</span>
+            <span
+              data-testid="notification-permission-state"
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border ${
+                notificationPermission === 'granted'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : notificationPermission === 'denied'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : 'bg-zinc-800 border-zinc-700 text-zinc-300'
+              }`}
+            >
+              {notificationPermission === 'default' ? 'Not requested' : notificationPermission}
+            </span>
+            {notificationPermission === 'default' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (typeof window === 'undefined' || !('Notification' in window)) {
+                    setNotificationPermission('unsupported')
+                    return
+                  }
+                  const perm = await Notification.requestPermission()
+                  setNotificationPermission(perm as 'granted' | 'denied' | 'default')
+                }}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 transition-colors"
+              >
+                Request permission
+              </button>
+            )}
+            {notificationPermission === 'denied' && (
+              <a
+                href="https://support.google.com/chrome/answer/3220216"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+              >
+                How to re-enable in browser settings
+              </a>
+            )}
+            {notificationPermission === 'unsupported' && (
+              <span className="text-xs text-zinc-500">This browser does not support notifications.</span>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-1">
+            <p className="text-sm font-medium text-zinc-300">Per-event opt-ins</p>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyAlertFired}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyAlertFired(next)
+                  const push = next || notifyDeliveryFailed
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: next, deliveryFailed: notifyDeliveryFailed },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on alert fired"
+              />
+              <span className="text-sm text-zinc-300">Alert fired (new alert received)</span>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyDeliveryFailed}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyDeliveryFailed(next)
+                  const push = notifyAlertFired || next
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: notifyAlertFired, deliveryFailed: next },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on delivery failed"
+              />
+              <span className="text-sm text-zinc-300">Delivery failed (webhook delivery error)</span>
+            </label>
+            <p className="text-xs text-zinc-500">
+              Browser notifications are sent only for enabled event types and only when permission is granted.
+            </p>
+          </div>
         </div>
+
+        {/* Storage diagnostics card */}
+        <div id="diagnostics" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Inspect local storage usage and run maintenance (migrate, prune, reconcile, purge orphans).
+            </p>
+          </div>
+
+          <div className="text-sm text-zinc-300">
+            <span className="text-zinc-500">Usage:</span>{' '}
+            <span data-testid="storage-usage">
+              {storageUsage ? `${(storageUsage.usedBytes / 1024).toFixed(1)} KB / ${(storageUsage.quotaBytes / 1024 / 1024).toFixed(1)} MB` : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const report = runMaintenance()
+                setMaintenanceReport(report)
+                setStorageUsage(getStorageUsage())
+                setToast({ message: `Maintenance complete (${report.totalMutations} mutations)`, type: 'success' })
+              }}
+              className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Run storage maintenance"
+            >
+              Run maintenance
+            </button>
+          </div>
+
+          {maintenanceReport && (
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3 space-y-2" data-testid="maintenance-report">
+              <p className="text-xs text-zinc-400">
+                Last run: {new Date(maintenanceReport.ranAt).toLocaleString()} · Total mutations: {maintenanceReport.totalMutations}
+              </p>
+              <ul className="text-xs text-zinc-300 space-y-1">
+                {maintenanceReport.steps.map((s) => (
+                  <li key={s.step}>
+                    <span className="font-mono text-zinc-400">{s.step}</span>: {s.mutations} mutation(s)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )

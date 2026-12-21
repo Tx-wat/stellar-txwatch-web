@@ -15,7 +15,7 @@ function parseValue(raw: string): unknown {
   const value = raw.trim()
   if (value.startsWith('"')) {
     const end = value.lastIndexOf('"')
-    return value.slice(1, end).replace(/\\"/g, '"').replace(/\\/g, '\')
+    return value.slice(1, end).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
   }
   if (value.startsWith('[')) {
     const inner = value.slice(1, value.lastIndexOf(']'))

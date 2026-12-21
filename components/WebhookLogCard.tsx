@@ -1,164 +1,100 @@
-'use client';
+'use client'
 
-import React from 'react';
-import { EXPLORERS, explorerTxUrl } from '@/lib/stellar';
-import { getSettings } from '@/lib/storage';
-import type { Network } from '@/types';
+import React from 'react'
+import { AlertPayload, Network } from '@/types'
+import { explorerTxUrl, truncateId } from '@/lib/stellar'
+import AlertRuleBadge from './AlertRuleBadge'
+import CopyButton from './CopyButton'
 
-export interface WebhookEntry {
-  id: string;
-  timestamp: string;
-  event: string;
-  contractAddress?: string;
-  status: 'success' | 'failed' | 'pending';
-  amount?: string;
-  asset?: string;
-  txHash?: string;
-  /** Network the transaction ran on; the explorer link defaults to testnet. */
-  network?: Network;
+export interface WebhookLogCardProps {
+  alert: AlertPayload
+  network: Network
+  formattedTime: string
+  formattedLatency?: string
+  onViewPayload?: (alert: AlertPayload) => void
 }
 
-interface WebhookLogCardProps {
-  entry: WebhookEntry;
-}
-
-const STATUS_STYLES: Record<WebhookEntry['status'], string> = {
-  success: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400',
-  failed:  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400',
-  pending: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400',
-};
-
-function formatTimestamp(ts: string): string {
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(ts));
-  } catch {
-    return ts;
-  }
-}
-
-function truncateHash(hash: string, chars = 8): string {
-  if (hash.length <= chars * 2 + 3) return hash;
-  return `${hash.slice(0, chars)}…${hash.slice(-chars)}`;
-}
-
-export function WebhookLogCard({ entry }: WebhookLogCardProps) {
-  // Explorer comes from the saved settings, not a separate hook (#551).
-  const explorer = getSettings().explorer;
-  const explorerName = EXPLORERS.find((e) => e.id === explorer)?.name ?? explorer;
+export function WebhookLogCard({
+  alert,
+  network,
+  formattedTime,
+  formattedLatency,
+  onViewPayload,
+}: WebhookLogCardProps) {
+  const isFailed = alert.delivery_status === 'failed'
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Alert payload"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
-      onClick={onClose}
+    <article
+      className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 space-y-3"
+      aria-label={`Alert ${alert.rule_triggered} at ${formattedTime}`}
+      data-testid="webhook-log-card"
     >
-      <div
-        className="relative w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
-          <h2 className="text-sm font-semibold text-zinc-100">Alert Payload</h2>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="text-xs px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors"
-              aria-label="Copy payload to clipboard"
-            >
-              {copied ? 'Copied!' : 'Copy'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="text-zinc-500 hover:text-zinc-200 transition-colors"
-              aria-label="Close modal"
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Time</p>
+          <p className="text-sm text-zinc-300">{formattedTime}</p>
         </div>
-        <pre className="overflow-auto max-h-96 p-4 text-xs text-zinc-300 font-mono whitespace-pre-wrap break-all">
-          {payload}
-        </pre>
+        <div className="text-right">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Status</p>
+          {isFailed ? (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/10 text-red-400 border border-red-500/30">
+              Failed
+            </span>
+          ) : (
+            <span className="text-xs text-emerald-400">OK</span>
+          )}
+        </div>
       </div>
-    </div>
-  );
-}
 
-export function WebhookLogCard({ entry }: WebhookLogCardProps) {
-  const explorer = useExplorerPreference();
-  const [showPayload, setShowPayload] = useState(false);
-
-  return (
-    <>
-      <article
-        className="rounded-lg border border-border bg-card p-4 shadow-sm space-y-3"
-        aria-label={`Webhook event ${entry.event} at ${entry.timestamp}`}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <span className="font-medium text-sm text-foreground break-all">
-            {entry.event}
-          </span>
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLES[entry.status]}`}
-          >
-            {entry.status}
-          </span>
+      <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Rule</p>
+          <AlertRuleBadge type={alert.rule_triggered} name={alert.rule_name} />
         </div>
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span aria-label="Time">{formatTimestamp(entry.timestamp)}</span>
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Function</p>
+          <p className="font-mono text-zinc-200 break-words">{alert.function_name ?? 'N/A'}</p>
         </div>
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Amount</p>
+          <p className="font-mono text-zinc-200">{alert.amount !== undefined ? `${alert.amount} XLM` : '—'}</p>
+        </div>
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Latency</p>
+          <p className="text-xs text-zinc-400 font-mono">{formattedLatency ?? '—'}</p>
+        </div>
+      </div>
 
-      {entry.txHash && (
-        <div className="text-xs">
-          <span className="text-muted-foreground">Tx: </span>
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-wide text-zinc-500">Tx Hash</p>
+        <div className="flex items-center gap-1.5 min-w-0">
           <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, explorer)}
+            href={explorerTxUrl(alert.network ?? network, alert.transaction_hash)}
             target="_blank"
             rel="noopener noreferrer"
-            className="font-mono text-primary hover:underline break-all"
-            aria-label={`View transaction ${entry.txHash} on ${explorerName}`}
+            className="font-mono text-indigo-400 hover:text-indigo-300 truncate text-sm"
+            title={alert.transaction_hash}
+          >
+            {truncateId(alert.transaction_hash)}
+          </a>
+          <CopyButton value={alert.transaction_hash} label="Copy transaction hash" />
+        </div>
+      </div>
+
+      {onViewPayload && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => onViewPayload(alert)}
+            className="px-3 py-1.5 rounded-lg border border-zinc-700 text-xs text-zinc-300 hover:text-zinc-100 hover:border-zinc-500 transition-colors"
+            aria-label="View payload"
           >
             View Payload
           </button>
         </div>
-      </article>
-
-      {showPayload && (
-        <AlertPayloadModal entry={entry} onClose={() => setShowPayload(false)} />
-      )}
-
-      {/* Explicit explorer links, so Horizon and Stellar Expert are always one click away (#659) */}
-      {entry.txHash && (
-        <div className="flex flex-wrap gap-3 text-xs">
-          <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'horizon')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:underline"
-          >
-            View on Horizon
-          </a>
-          <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'stellar-expert')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:underline"
-          >
-            View on Stellar Expert
-          </a>
-        </div>
       )}
     </article>
-  );
+  )
 }
 
-export default WebhookLogCard;
+export default WebhookLogCard

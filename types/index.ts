@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { NetworkSchema, AlertRuleTypeSchema } from '@/lib/schemas'
 import {
   NetworkSchema,
   AlertRuleTypeSchema,
@@ -16,10 +15,25 @@ export type AlertRuleType = z.infer<typeof AlertRuleTypeSchema>
 
 export type ExplorerId = 'stellar-expert' | 'stellarchain' | 'horizon'
 
+export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported'
+
+export interface NotificationEventToggles {
+  /** Browser notification when a new alert is received/fired. */
+  alertFired: boolean
+  /** Browser notification when an alert delivery fails. */
+  deliveryFailed: boolean
+}
+
 export interface AppSettings {
   explorer: ExplorerId
   soundNotification: boolean
+  /** Selected alert sound preset id. */
+  soundPreset?: 'beep' | 'chime' | 'ping' | 'low'
+  /** Alert sound volume (0..1). */
+  soundVolume?: number
   pushNotification?: boolean
+  /** Per-event browser notification opt-ins. Defaults preserve legacy pushNotification behavior. */
+  notificationEvents?: NotificationEventToggles
 }
 
 /** Alert rule configuration for monitoring contract events.
@@ -27,9 +41,10 @@ export interface AppSettings {
  * Types must stay in sync with the Rust `AlertRule` struct in stellar-txwatch-core.
  */
 export interface AlertRule {
-  /** Rule type - one of: LargeTransfer, AdminFunctionCalled, AnyTransaction, FunctionCalled, TransactionFailed, HighFee */
   /** Rule type - one of: AnyTransaction, LargeTransfer, FunctionCalled, AdminFunctionCalled,
-   *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow */
+   *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow,
+   *  LedgerSequenceRange. May also be a type the dashboard doesn't yet render — see
+   *  lib/schemas.ts's AlertRuleSchema for why those are preserved rather than rejected. */
   type: AlertRuleType
   /** Optional user-supplied label for this rule (max 60 characters). */
   name?: string
@@ -51,6 +66,11 @@ export interface AlertRule {
   weekdays?: number[]
   /** Rule type to wrap inside the TimeWindow constraint */
   wrap_rule?: string
+  // LedgerSequenceRange
+  /** Inclusive lower bound of the ledger sequence range */
+  ledger_from?: number
+  /** Inclusive upper bound of the ledger sequence range */
+  ledger_to?: number
 }
 
 /** Watched contract configuration with associated alert rules.
@@ -91,8 +111,6 @@ export interface WatchedContract {
   fallback_webhook_url?: string
   /** Ordered key/value tags attached to the contract. Keys are unique. */
   tags?: ContractTag[]
-  /** When `false`, monitoring is paused for this contract (webhook alerts are not sent). Defaults to `true`/enabled when absent. */
-  enabled?: boolean
 }
 
 export type DeliveryStatus = 'delivered' | 'retrying' | 'failed'

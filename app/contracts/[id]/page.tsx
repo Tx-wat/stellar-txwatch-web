@@ -12,6 +12,7 @@ import {
   restoreContract,
   addAlert,
 } from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import {
   truncateId,
   explorerContractUrl,
@@ -35,6 +36,7 @@ import { useAnalytics } from '@/hooks/useAnalytics'
 import { useExplorerPreference } from '@/hooks/useExplorerPreference'
 import { useToastOptional } from '@/components/ToastProvider'
 import { useTimezoneOptional } from '@/components/TimezoneProvider'
+import { useIsOffline } from '@/hooks/useConnectivity'
 import { useContracts } from '@/hooks/useContracts'
 import SyncIndicator from '@/components/SyncIndicator'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -143,6 +145,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const toast = useToastOptional()
   const addToast = toast?.addToast ?? (() => {})
   const timezone = useTimezoneOptional()
+  const offline = useIsOffline()
   const mode = timezone?.mode ?? 'local'
   const toggleMode = timezone?.toggleMode ?? (() => {})
   const tzFormatDate = timezone?.formatDate ?? formatDate
@@ -169,26 +172,38 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
 
 
-  // Tab navigation (issue #629): Overview / Alert Rules / Webhook History,
-  // persisted in the URL hash so a reload or shared link keeps the tab.
+  // Tab navigation (issue #629/#779): Overview / Alert Rules / Webhook History.
+  // Active tab is driven by the `?tab=` query param so deep links and
+  // back/forward navigation work. Invalid values fall back to "overview".
   const TABS = [
     { id: 'overview', label: 'Overview' },
     { id: 'rules', label: 'Alert Rules' },
     { id: 'webhooks', label: 'Webhook History' },
   ] as const
   type TabId = (typeof TABS)[number]['id']
-  const [activeTab, setActiveTab] = useState<TabId>('overview')
+  const TAB_IDS = TABS.map((t) => t.id) as readonly string[]
+  const isTabId = (value: string | null): value is TabId =>
+    !!value && TAB_IDS.includes(value)
 
-  useEffect(() => {
-    const fromHash = window.location.hash.replace('#', '')
-    if (TABS.some((t) => t.id === fromHash)) {
-      setActiveTab(fromHash as TabId)
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const activeTab: TabId = isTabId(tabParam) ? tabParam : 'overview'
+
+  function selectTab(id: TabId, mode: 'push' | 'replace' = 'push') {
+    const params = new URLSearchParams(searchParams.toString())
+    if (id === 'overview') {
+      params.delete('tab')
+    } else {
+      params.set('tab', id)
     }
-  }, [])
-
-  function selectTab(id: TabId) {
-    setActiveTab(id)
-    window.location.hash = id
+    const qs = params.toString()
+    const href = qs ? `${pathname}?${qs}` : pathname
+    if (mode === 'replace') {
+      router.replace(href, { scroll: false })
+    } else {
+      router.push(href, { scroll: false })
+    }
   }
 
   function handleTabKeyDown(e: KeyboardEvent, index: number) {
@@ -287,40 +302,23 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     recordView(params.id)
   }, [params.id, recordView])
 
-  // Single active quick-filter chip, kept in the URL query so it survives navigation (#823)
-  const [alertChip, setAlertChip] = useState<AlertChip | null>(null)
-
+  const [snoozeTick, setSnoozeTick] = useState(0)
   useEffect(() => {
-    setAlertChip(parseChipKey(new URLSearchParams(window.location.search).get('chip')))
+    return onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+  }, [])
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
   }, [])
 
-  const alertChips = useMemo(
-    () => (contract ? deriveAlertChips(contract.rules, alerts) : []),
-    [contract, alerts]
-  )
-
-  // A chip only applies while the contract still offers it
-  const activeAlertChip = useMemo(
-    () =>
-      alertChip && alertChips.some((c) => chipKey(c) === chipKey(alertChip)) ? alertChip : null,
-    [alertChip, alertChips]
-  )
-
-  function selectAlertChip(chip: AlertChip | null) {
-    setAlertChip(chip)
-    const url = new URL(window.location.href)
-    if (chip) url.searchParams.set('chip', chipKey(chip))
-    else url.searchParams.delete('chip')
-    window.history.replaceState(null, '', url.toString())
-  }
-
   const filteredAlerts = useMemo(() => {
-    // Chip and hash search combine: an alert must satisfy both
-    const byChip = filterAlertsByChip(alerts, activeAlertChip)
-    if (!searchHash) return byChip
+    void snoozeTick
+    const now = Date.now()
+    const visible = alerts.filter((a) => !isAlertSnoozed(a, now))
+    if (!searchHash) return visible
     const searchLower = searchHash.toLowerCase()
-    return byChip.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash, activeAlertChip])
+    return visible.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, snoozeTick])
 
   useEffect(() => {
     if (!contract) return
@@ -831,13 +829,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                     <button
                       type="button"
                       onClick={handleTestWebhook}
-                      disabled={testStatus === 'sending'}
+                      disabled={testStatus === 'sending' || offline}
                       className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Send a test payload to this webhook endpoint"
+                      title={offline ? 'Unavailable while offline' : 'Send a test payload to this webhook endpoint'}
                       data-tour-test-webhook
                     >
                       {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
                     </button>
+                    {offline && <span className="text-xs text-zinc-500">Offline — test unavailable</span>}
                     <button
                       type="button"
                       onClick={() => { setEditingWebhook(true); setInlineWebhookUrl(contract.webhook_url); setInlineWebhookError(null) }}
@@ -1076,8 +1075,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       >
       {/* Active Rules */}
       <div>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-lg font-semibold text-zinc-100">Active Rules</h2>
+        <div className="flex items-center justify-end gap-2 mb-3">
           {contract.rules.length > 0 && (
             <button
               type="button"
@@ -1088,23 +1086,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
             </button>
           )}
         </div>
-        {contract.rules.length === 0 ? (
-          <p className="text-sm text-zinc-500">No rules configured.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {contract.rules.map((rule, i) => (
-              <div key={i} className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2">
-                <AlertRuleBadge type={rule.type} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ActiveRulesList rules={contract.rules} contractId={contract.contract_id} />
       </div>
 
       {/* Activity Heatmap */}

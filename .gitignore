@@ -65,3 +65,6 @@ vrickish.md
 /test-results/
 /playwright-report/
 /playwright/.cache/
+
+# Lint/format caches (lint-staged)
+.eslintcache

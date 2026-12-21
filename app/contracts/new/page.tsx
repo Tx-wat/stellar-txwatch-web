@@ -26,6 +26,8 @@ import { useFreighterConnection } from '@/hooks/useFreighterConnection'
 import FreighterConnect from '@/components/FreighterConnect'
 import Toast from '@/components/Toast'
 import Button from '@/components/ui/Button'
+import { useIsOffline } from '@/hooks/useConnectivity'
+import { getConnectivitySnapshot } from '@/lib/connectivity'
 
 const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
   ssr: false,
@@ -173,6 +175,7 @@ function parseCsvLine(line: string): string[] {
 type ImportSummary = CsvImportResult
 
 export default function NewContractPage() {
+  const offline = useIsOffline()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { isConnected, publicKey } = useFreighterConnection()
@@ -328,7 +331,7 @@ export default function NewContractPage() {
 
   async function runContractCheck(id: string, net: Network) {
     const trimmed = id.trim()
-    if (!trimmed || !isValidContractId(trimmed)) {
+    if (!trimmed || !isValidContractId(trimmed) || getConnectivitySnapshot()) {
       setContractCheck('idle')
       return
     }
@@ -748,7 +751,7 @@ export default function NewContractPage() {
       </nav>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Add Contract</h1>
+          <h1 data-tour-new-contract-form className="text-2xl font-bold text-zinc-100">Add Contract</h1>
           <p className="text-sm text-zinc-500 mt-1">Register a Soroban contract to monitor</p>
         </div>
         <div>
@@ -868,6 +871,7 @@ export default function NewContractPage() {
             <p className="mt-1 text-xs text-amber-400">Not found on {network.charAt(0).toUpperCase() + network.slice(1)} — you can still save</p>
           )}
           {contractCheck === 'error' && <p className="mt-1 text-xs text-zinc-500">Could not verify (RPC unavailable)</p>}
+          {offline && <p className="mt-1 text-xs text-amber-400">Offline — on-chain check paused. You can still save locally.</p>}
           {errors.contract_id && <p className="mt-1 text-xs text-red-400">{errors.contract_id}</p>}
         </div>
 
