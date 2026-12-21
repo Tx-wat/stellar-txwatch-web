@@ -10,7 +10,8 @@ import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
-import { useContractFeed } from '@/hooks/useFeedData'
+import { useAllAlertsFeed, useContractFeed } from '@/hooks/useFeedData'
+import { selectSeverityMixByContract } from '@/lib/alertSeverity'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
 import ContractListToolbar, { DisplayMode } from '@/components/ContractListToolbar'
@@ -105,7 +106,9 @@ export default function ContractsPage() {
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
+  const { data: allAlerts } = useAllAlertsFeed()
+  const severityMix = useMemo(() => selectSeverityMixByContract(allAlerts), [allAlerts])
+  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes, severityMix)
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
