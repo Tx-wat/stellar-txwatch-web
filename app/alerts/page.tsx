@@ -3,8 +3,8 @@
 import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
-import { onAlertsChange } from '@/lib/storage'
-import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
+import { getAllAlerts, onAlertsChange } from '@/lib/storage'
+import { selectAlertCountsByNetwork, selectAlertCountsByRuleType, selectLastAlertTimes } from '@/lib/alertSelectors'
 import { WatchedContract, AlertPayload, Network } from '@/types'
 import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
@@ -109,15 +109,19 @@ export default function GlobalAlertsPage() {
     return filtered
   }, [allAlerts, selectedNetwork, selectedContract, searchHash, sortOrder])
 
+  const networkCounts = useMemo(() => selectAlertCountsByNetwork(allAlerts), [allAlerts])
+  const lastAlertTimes = useMemo(() => selectLastAlertTimes(allAlerts), [allAlerts])
+  // rule-type selector is available for aggregate views; keep selector module as source of truth.
+  useMemo(() => selectAlertCountsByRuleType(allAlerts), [allAlerts])
+
   const networks = useMemo(() => {
-    const nets = new Set(allAlerts.map(a => a.network as Network))
-    return ['all', ...Array.from(nets)] as const
-  }, [allAlerts])
+    const nets = Object.keys(networkCounts) as Network[]
+    return ['all', ...nets] as const
+  }, [networkCounts])
 
   const contractOptions = useMemo(() => {
-    const contractsWithAlerts = new Set(allAlerts.map(a => a.contract_id))
-    return ['all', ...Array.from(contractsWithAlerts)]
-  }, [allAlerts])
+    return ['all', ...Object.keys(lastAlertTimes)]
+  }, [lastAlertTimes])
 
   if (!mounted) return null
 
@@ -159,13 +163,13 @@ export default function GlobalAlertsPage() {
           </div>
 
           {/* Network filter */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="network-filter" className="text-sm text-zinc-400">Network:</label>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <label htmlFor="network-filter" className="text-sm text-zinc-400 whitespace-nowrap">Network:</label>
             <select
               id="network-filter"
               value={selectedNetwork}
               onChange={(e) => setSelectedNetwork(e.target.value as Network | 'all')}
-              className="px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              className="w-full sm:w-auto px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
             >
               {networks.map((net) => (
                 <option key={net} value={net}>
@@ -176,13 +180,13 @@ export default function GlobalAlertsPage() {
           </div>
 
           {/* Contract filter */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="contract-filter" className="text-sm text-zinc-400">Contract:</label>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <label htmlFor="contract-filter" className="text-sm text-zinc-400 whitespace-nowrap">Contract:</label>
             <select
               id="contract-filter"
               value={selectedContract}
               onChange={(e) => setSelectedContract(e.target.value)}
-              className="px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent max-w-xs"
+              className="w-full sm:w-auto px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent sm:max-w-xs"
             >
               {contractOptions.map((id) => (
                 <option key={id} value={id}>
@@ -193,13 +197,13 @@ export default function GlobalAlertsPage() {
           </div>
 
           {/* Sort order */}
-          <div className="flex items-center gap-2">
-            <label htmlFor="sort-order" className="text-sm text-zinc-400">Sort:</label>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <label htmlFor="sort-order" className="text-sm text-zinc-400 whitespace-nowrap">Sort:</label>
             <select
               id="sort-order"
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as 'desc' | 'asc')}
-              className="px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              className="w-full sm:w-auto px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
             >
               <option value="desc">Newest First</option>
               <option value="asc">Oldest First</option>
@@ -218,11 +222,11 @@ export default function GlobalAlertsPage() {
             <p className="text-xs text-zinc-500">Filtered</p>
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
-            <p className="text-2xl font-bold text-zinc-100">{new Set(allAlerts.map(a => a.contract_id)).size}</p>
+            <p className="text-2xl font-bold text-zinc-100">{Object.keys(lastAlertTimes).length}</p>
             <p className="text-xs text-zinc-500">Contracts</p>
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
-            <p className="text-2xl font-bold text-zinc-100">{new Set(allAlerts.map(a => a.network)).size}</p>
+            <p className="text-2xl font-bold text-zinc-100">{Object.keys(networkCounts).length}</p>
             <p className="text-xs text-zinc-500">Networks</p>
           </div>
         </div>
@@ -250,38 +254,40 @@ export default function GlobalAlertsPage() {
             const network = alert.network as Network
             return (
               <Link
-                key={alert.transaction_hash}
+                key={`${alert.transaction_hash}-${alert.timestamp}-${alert.rule_triggered}`}
                 href={`/contracts/${contract?.id || alert.contract_id}`}
-                className="block bg-zinc-900 border border-zinc-800 rounded-xl p-5 hover:border-zinc-600 hover:bg-zinc-800/50 transition-colors"
+                className="block bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 hover:border-zinc-600 hover:bg-zinc-800/50 transition-colors overflow-hidden"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
+                  <div className="flex items-start gap-3 flex-1 min-w-0">
                     <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-zinc-800 flex items-center justify-center">
                       <NetworkBadge network={network} />
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-medium text-zinc-100 truncate">
+                        <p className="font-medium text-zinc-100 truncate max-w-full">
                           {contract?.label || truncateId(alert.contract_id, 12)}
                         </p>
                         <NetworkBadge network={network} />
                       </div>
-                      <p className="text-xs text-zinc-500 truncate font-mono">
+                      <p className="text-xs text-zinc-500 font-mono break-all sm:break-normal sm:truncate">
                         {alert.transaction_hash}
                       </p>
                     </div>
                   </div>
-                  <div className="flex flex-col sm:items-end sm:flex-row gap-2 w-full sm:w-auto">
-                    <div className="text-right">
-                      <p className="text-sm font-mono text-zinc-300">{alert.rule_triggered}</p>
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:items-end sm:gap-4 w-full sm:w-auto text-xs sm:text-sm">
+                    <div className="min-w-0">
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-500 sm:hidden">Rule</p>
+                      <p className="font-mono text-zinc-300 break-words">{alert.rule_triggered}</p>
                       {alert.amount !== undefined && (
                         <p className="text-xs text-indigo-400">
                           {formatAmountValue(alert.amount)} XLM
                         </p>
                       )}
                     </div>
-                    <div className="text-right">
-                      <p className="text-sm text-zinc-300">{formatDate(alert.timestamp)}</p>
+                    <div className="min-w-0 sm:text-right">
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-500 sm:hidden">Time</p>
+                      <p className="text-zinc-300">{formatDate(alert.timestamp)}</p>
                       <p className="text-xs text-zinc-500">
                         {new Date(alert.timestamp).toLocaleTimeString()}
                       </p>

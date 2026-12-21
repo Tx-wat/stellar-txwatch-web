@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, AlertPayload } from '@/types'
 import { getContracts, getAlerts, onAlertsChange, onContractsChange } from '@/lib/storage'
+import { selectSharedTimestamps, selectUniqueAlerts } from '@/lib/alertSelectors'
 import WebhookLog from '@/components/WebhookLog'
 import NetworkBadge from '@/components/NetworkBadge'
 import { truncateId } from '@/lib/stellar'
@@ -81,14 +82,7 @@ function CompareViewContent() {
       if (!contract && !fallbackId) return []
       const byId = contract ? getAlerts(contract.id) : []
       const byContractId = contract ? getAlerts(contract.contract_id) : getAlerts(fallbackId)
-      const combined = [...byId, ...byContractId]
-      const seen = new Set<string>()
-      return combined.filter((a) => {
-        const key = `${a.transaction_hash}-${a.timestamp}-${a.rule_triggered}`
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
+      return selectUniqueAlerts([...byId, ...byContractId])
     }
 
     const refresh = () => {
@@ -104,10 +98,7 @@ function CompareViewContent() {
   // Compute shared timeline axis (descending order so newest timestamps are at the top)
   const sharedTimestamps = useMemo(() => {
     if (!contractA || !contractB) return undefined
-    const set = new Set<number>()
-    alertsA.forEach((a: AlertPayload) => set.add(a.timestamp))
-    alertsB.forEach((b: AlertPayload) => set.add(b.timestamp))
-    return Array.from(set).sort((x, y) => y - x)
+    return selectSharedTimestamps(alertsA, alertsB)
   }, [contractA, contractB, alertsA, alertsB])
 
   const updateUrlParams = (newA: string, newB: string) => {

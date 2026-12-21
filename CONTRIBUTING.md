@@ -47,6 +47,45 @@ chore: update deps
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please): commits on `main` are collected into a release PR that bumps the version and updates `CHANGELOG.md`. Merging it tags the release, publishes GitHub release notes and pushes the Docker image to GHCR. `feat` bumps the minor version, `fix` the patch, and a `!` / `BREAKING CHANGE:` footer the major (the minor while still on `0.x`).
 
+## CI
+
+Workflows are in `.github/workflows/`:
+
+- `ci.yml`: lint, type-check, build, and the bundle-size check on pull requests.
+- `test.yml`: `npm test` on every push and pull request.
+
+### Cancellation
+
+Each workflow has a concurrency group keyed on the pull request number, or on the branch when there is
+no pull request. The behaviour is:
+
+- **Pull request runs** cancel any earlier run for the same pull request as soon as a new commit is
+  pushed. Only the latest commit's run finishes.
+- **Branch push runs** are not cancelled. Each push runs to completion, so `main` always has a finished
+  result for every merge.
+
+Each job has a timeout (`timeout-minutes`) so a hung runner cannot run up cost: 15 minutes for tests,
+30 minutes for lint, type-check and build, and 20 minutes for the bundle-size check. If a job legitimately
+needs longer, raise its timeout in the same pull request and say why.
+
+## Bundle size budgets
+
+Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
+job in `.github/workflows/ci.yml` runs on every pull request. It builds the PR branch and the base branch,
+comments the per-route size diff on the PR, and fails when any budget is exceeded.
+
+To check locally, run `npm run build` followed by `npm run size`.
+
+### Changing a budget
+
+- **Raising a limit** (a new feature legitimately adds weight): edit the `limit` for that route in
+  `.size-limit.cjs`, and explain the increase in the PR description. Reviewers should confirm the
+  growth is intended.
+- **Lowering a limit** (after a lazy-loading or optimisation change): lower the `limit` to a value just
+  above the new measured size, so future regressions are caught. Run `npm run size` to read the measured
+  sizes before choosing the number.
+- Do not raise a limit only to make CI pass. Find the chunk that grew first.
+
 ## TypeScript types
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
@@ -59,6 +98,13 @@ Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs
 - [ADR-0002: Freighter as the only supported wallet](./docs/adr/0002-freighter-only-wallet.md)
 
 If your change introduces or reverses an architectural decision, add a new ADR from [`docs/adr/template.md`](./docs/adr/template.md) in the same PR.
+
+## Repository hygiene
+
+- Do not commit local tool settings (for example `.claude/settings.local.json`), session scratch files, or one-off helper scripts.
+- Do not commit build caches or generated artifacts such as `*.tsbuildinfo`; they are regenerated locally and in CI.
+- Keep PR descriptions, notes, and temporary scripts out of the repository. Use the PR body or an issue comment instead.
+- If you generate a local artifact that should never be tracked, add a matching ignore rule in `.gitignore` as part of the same change.
 
 ## Pull requests
 

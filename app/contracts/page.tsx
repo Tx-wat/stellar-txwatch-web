@@ -33,7 +33,8 @@ const CONTRACT_CARD_SELECTOR = '[data-contract-card="true"]'
 export function handleContractGridKeyDown(
   event: React.KeyboardEvent<HTMLDivElement>,
   router: ReturnType<typeof useRouter>,
-  toggleSelected: (id: string) => void
+  toggleSelected: (id: string) => void,
+  selectRange?: (orderedIds: string[], targetId: string) => void
 ) {
   const target = event.target as HTMLElement
   const card = target.closest(CONTRACT_CARD_SELECTOR) as HTMLElement | null
@@ -50,14 +51,22 @@ export function handleContractGridKeyDown(
     case 'ArrowDown': {
       event.preventDefault()
       const next = cards[index + 1]
-      next?.focus()
+      if (next) {
+        next.focus()
+        const id = next.dataset.contractId
+        if (event.shiftKey && id && selectRange) selectRange(cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x)), id)
+      }
       break
     }
     case 'ArrowLeft':
     case 'ArrowUp': {
       event.preventDefault()
       const prev = cards[index - 1]
-      prev?.focus()
+      if (prev) {
+        prev.focus()
+        const id = prev.dataset.contractId
+        if (event.shiftKey && id && selectRange) selectRange(cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x)), id)
+      }
       break
     }
     case 'Enter': {
@@ -69,7 +78,14 @@ export function handleContractGridKeyDown(
     case ' ': {
       event.preventDefault()
       const id = card.dataset.contractId
-      if (id) toggleSelected(id)
+      if (id) {
+        if (event.shiftKey && selectRange) {
+          const orderedIds = cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x))
+          selectRange(orderedIds, id)
+        } else {
+          toggleSelected(id)
+        }
+      }
       break
     }
     default:
@@ -123,7 +139,16 @@ export default function ContractsPage() {
   }, [list.filtered])
 
   const toggleGroup = (key: string) => {
-    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      try {
+        const keys = Object.entries(next).filter(([, v]) => v).map(([k]) => k)
+        localStorage.setItem(STORAGE_KEYS.CONTRACT_GROUPS_COLLAPSED, JSON.stringify(keys))
+      } catch {
+        // ignore
+      }
+      return next
+    })
   }
 
   useEffect(() => {
@@ -132,6 +157,19 @@ export default function ContractsPage() {
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
+    }
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CONTRACT_GROUPS_COLLAPSED)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          const next: Record<string, boolean> = {}
+          for (const k of parsed) if (typeof k === 'string') next[k] = true
+          setCollapsedGroups(next)
+        }
+      }
+    } catch {
+      // ignore
     }
     setMounted(true)
   }, [])
@@ -198,6 +236,15 @@ export default function ContractsPage() {
   const todayAlertCount = getTodayAlertCount()
   const hasFilteredContracts = list.filtered.length > 0
 
+  const orderedIds = list.sorted.map((c) => c.id)
+  const handleSelectClick = (id: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      list.selectRange(orderedIds, id)
+    } else {
+      list.toggleSelected(id)
+    }
+  }
+
   const renderCard = (contract: WatchedContract) => {
     const selected = list.selectedIds.includes(contract.id)
     if (displayMode === 'list') {
@@ -206,7 +253,8 @@ export default function ContractsPage() {
           <input
             type="checkbox"
             checked={selected}
-            onChange={() => list.toggleSelected(contract.id)}
+            onChange={() => {}}
+            onClick={(e) => handleSelectClick(contract.id, (e as React.MouseEvent<HTMLInputElement>).shiftKey)}
             aria-label={`Select ${contract.label}`}
             className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-indigo-600 shrink-0"
           />
@@ -243,7 +291,8 @@ export default function ContractsPage() {
         <input
           type="checkbox"
           checked={selected}
-          onChange={() => list.toggleSelected(contract.id)}
+          onChange={() => {}}
+          onClick={(e) => handleSelectClick(contract.id, (e as React.MouseEvent<HTMLInputElement>).shiftKey)}
           aria-label={`Select ${contract.label}`}
           className="absolute bottom-3 right-3 h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-indigo-600"
         />
@@ -395,19 +444,32 @@ export default function ContractsPage() {
           {(Object.entries(NETWORK_LABELS) as [Network, string][]).map(([network, label]) => {
             const networkContracts = list.grouped[network]
             if (networkContracts.length === 0) return null
+            const key = `network:${network}`
+            const collapsed = !!collapsedGroups[key]
             return (
               <section key={network}>
                 <h2 className="text-lg font-semibold text-zinc-300 mb-3 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-zinc-500" />
-                  {label}
-                  <span className="text-sm font-normal text-zinc-500">({networkContracts.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(key)}
+                    aria-expanded={!collapsed}
+                    aria-controls={`group-section-${key}`}
+                    className="flex items-center gap-2 text-left hover:text-zinc-100"
+                  >
+                    <span aria-hidden="true" className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}>▾</span>
+                    {label}
+                    <span className="text-sm font-normal text-zinc-500">({networkContracts.length})</span>
+                  </button>
                 </h2>
-                <div
-                  className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-                  onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
-                >
-                  {networkContracts.map(renderCard)}
-                </div>
+                {!collapsed && (
+                  <div
+                    id={`group-section-${key}`}
+                    className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
+                  >
+                    {networkContracts.map(renderCard)}
+                  </div>
+                )}
               </section>
             )
           })}
@@ -440,7 +502,7 @@ export default function ContractsPage() {
                   <div
                     id={`group-section-${group.key}`}
                     className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
+                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
                   >
                     {group.contracts.map(renderCard)}
                   </div>
@@ -453,7 +515,7 @@ export default function ContractsPage() {
         <>
           <div
             className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-            onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
+            onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
           >
             {list.paginated.map(renderCard)}
           </div>

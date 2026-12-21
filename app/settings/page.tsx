@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
 import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
-import { runMaintenance, type MaintenanceReport } from '@/lib/storageMaintenance'
+import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
@@ -183,6 +183,9 @@ export default function SettingsPage() {
             ? '✓ Backend API mode active — requests will be authenticated with your API key.'
             : '⚠ NEXT_PUBLIC_API_URL is not set. The app is running in local/mock mode. Set NEXT_PUBLIC_API_URL in .env.local to use the backend.'}
         </div>
+
+        {/* Storage usage card */}
+        <StorageUsageCard />
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
@@ -582,3 +585,44 @@ export default function SettingsPage() {
     </>
   )
 }
+
+function StorageUsageCard() {
+  const [usage, setUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+
+  useEffect(() => {
+    setUsage(getStorageUsage())
+  }, [])
+
+  const ratio = usage && usage.quotaBytes > 0 ? Math.min(1, usage.usedBytes / usage.quotaBytes) : 0
+  const band = usage ? getQuotaBand(usage.usedBytes, usage.quotaBytes) : 'ok'
+  const barClass = band === 'critical' ? 'bg-red-500' : band === 'warning' ? 'bg-amber-500' : 'bg-indigo-500'
+
+  return (
+    <div id="storage" className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4 scroll-mt-20">
+      <div>
+        <h2 className="text-lg font-semibold text-zinc-100">Storage Usage</h2>
+        <p className="text-sm text-zinc-500 mt-1">
+          Browser storage used by TxWatch for contracts, alerts and settings.
+        </p>
+      </div>
+      {usage ? (
+        <>
+          <div
+            role="progressbar"
+            aria-label="Storage usage"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(ratio * 100)}
+            className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden"
+          >
+            <div className={`h-full ${barClass}`} style={{ width: `${ratio * 100}%` }} />
+          </div>
+          <p className="text-sm text-zinc-400">
+            {Math.round(ratio * 100)}% of about {(usage.quotaBytes / (1024 * 1024)).toFixed(0)} MB used
+          </p>
+        </>
+      ) : null}
+    </div>
+  )
+}
+
