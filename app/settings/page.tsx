@@ -7,6 +7,7 @@ import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
+import SettingsSectionNav from '@/components/SettingsSectionNav'
 import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
@@ -211,6 +212,8 @@ export default function SettingsPage() {
           <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
         </div>
 
+        <SettingsSectionNav />
+
         {/* API Mode banner */}
         <div className={`rounded-lg border px-4 py-3 text-sm ${
           apiConfigured
@@ -226,7 +229,7 @@ export default function SettingsPage() {
         <StorageUsageCard />
 
         {/* API Key card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
+        <div id="api-key" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-5">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -347,7 +350,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Explorer Preference card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="explorer" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -374,7 +377,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Test Connection card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="connection" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -424,7 +427,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Sound Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="sound" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -500,7 +503,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Push Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="push" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -600,7 +603,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Storage diagnostics card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="diagnostics" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
             <p className="text-sm text-zinc-500 mt-1">
