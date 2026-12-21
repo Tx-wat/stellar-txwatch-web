@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -20,10 +21,14 @@ import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
 import { useContracts } from '@/hooks/useContracts'
 import { useFreighterConnection } from '@/hooks/useFreighterConnection'
-import RuleBuilder from '@/components/RuleBuilder'
 import FreighterConnect from '@/components/FreighterConnect'
 import Toast from '@/components/Toast'
 import Button from '@/components/ui/Button'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 const DRAFT_STORAGE_KEY = STORAGE_KEYS.NEW_CONTRACT_DRAFT
 

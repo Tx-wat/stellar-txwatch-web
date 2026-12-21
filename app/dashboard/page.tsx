@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useContracts } from '@/hooks/useContracts'
 import { useTodayAlertCount, useLastAlertTimes } from '@/hooks/useAlerts'
 import ContractCard from '@/components/ContractCard'
@@ -8,6 +9,11 @@ import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
 import { Network } from '@/types'
+
+const NetworkPie = dynamic(() => import('@/components/NetworkPie'), {
+  ssr: false,
+  loading: () => <div className="h-24 w-24 rounded-full bg-zinc-800 animate-pulse mx-auto" aria-hidden="true" />,
+})
 
 export default function DashboardPage() {
   const { contracts, loading } = useContracts()
