@@ -10,6 +10,13 @@ import WebhookLog from '@/components/WebhookLog'
 import NetworkBadge from '@/components/NetworkBadge'
 import { truncateId } from '@/lib/stellar'
 import EmptyState from '@/components/EmptyState'
+import {
+  COMPARE_EXPORT_PERIODS_DAYS,
+  DEFAULT_COMPARE_PERIOD_DAYS,
+  buildComparisonSummary,
+  downloadComparison,
+  type ComparePeriodDays,
+} from '@/lib/compareExport'
 
 function CompareViewContent() {
   const router = useRouter()
@@ -22,6 +29,7 @@ function CompareViewContent() {
   const [selectedA, setSelectedA] = useState<string>(paramA)
   const [selectedB, setSelectedB] = useState<string>(paramB)
   const [syncScroll, setSyncScroll] = useState(true)
+  const [exportDays, setExportDays] = useState<ComparePeriodDays>(DEFAULT_COMPARE_PERIOD_DAYS)
   const mounted = contractsState !== 'loading'
 
   const scrollRefA = useRef<HTMLDivElement>(null)
@@ -106,6 +114,16 @@ function CompareViewContent() {
     updateUrlParams(selectedA, id)
   }
 
+  const exportComparison = (format: 'csv' | 'json') => {
+    if (!contractA || !contractB) return
+    const summary = buildComparisonSummary(
+      { contract: contractA, alerts: alertsA },
+      { contract: contractB, alerts: alertsB },
+      exportDays
+    )
+    downloadComparison(summary, format)
+  }
+
   const handleSwap = () => {
     const prevA = selectedA
     const prevB = selectedB
@@ -166,6 +184,35 @@ function CompareViewContent() {
             />
             Sync timeline scroll
           </label>
+          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 bg-zinc-900 border border-zinc-800 px-3 py-2 rounded-lg">
+            Period
+            <select
+              value={exportDays}
+              onChange={(e) => setExportDays(Number(e.target.value) as ComparePeriodDays)}
+              aria-label="Export period"
+              className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-zinc-100"
+            >
+              {COMPARE_EXPORT_PERIODS_DAYS.map((d) => (
+                <option key={d} value={d}>{d} days</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => exportComparison('csv')}
+            disabled={!contractA || !contractB}
+            className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 disabled:opacity-40 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+          >
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => exportComparison('json')}
+            disabled={!contractA || !contractB}
+            className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 disabled:opacity-40 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+          >
+            Export JSON
+          </button>
           <button
             type="button"
             onClick={handleSwap}
