@@ -29,6 +29,8 @@ export const STORAGE_KEYS = {
   ONBOARDING_COMPLETED: 'txwatch_onboarding_completed',
   /** localStorage — recently viewed contract ids (up to 5, newest first) */
   RECENTLY_VIEWED: 'txwatch_recently_viewed',
+  /** localStorage — selected column ids for alerts CSV export */
+  ALERTS_CSV_COLUMNS: 'txwatch_alerts_csv_columns',
 } as const
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]

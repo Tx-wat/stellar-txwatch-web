@@ -10,6 +10,7 @@ import { useTimezoneOptional } from './TimezoneProvider'
 import AlertRuleBadge from './AlertRuleBadge'
 import CopyButton from './CopyButton'
 import { useSortedLog } from '@/hooks/useSortedLog'
+import { downloadAlertCsv } from '@/lib/alertCsv'
 
 /** Network values shown in the filter dropdown, plus the "all" sentinel. */
 const NETWORK_OPTIONS = ['all', 'mainnet', 'testnet', 'futurenet'] as const
@@ -39,25 +40,20 @@ const ruleTypes: AlertRuleType[] = [
 ]
 
 // CSV export always operates on the full filtered set, not just the visible window.
-function exportCSV(alerts: AlertPayload[]) {
-  const rows = [
-    ['Time', 'Rule', 'Tx Hash', 'Function', 'Amount'],
-    ...alerts.map((a) => [
-      new Date(a.timestamp).toLocaleString(),
-      a.rule_triggered,
-      a.transaction_hash,
-      a.function_name ?? 'N/A',
-      a.amount !== undefined ? `${a.amount} XLM` : 'N/A',
-    ]),
-  ]
-  const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'alerts.csv'
-  a.click()
-  URL.revokeObjectURL?.(url)
+function exportCSV(
+  alerts: AlertPayload[],
+  filters: { network?: string; dateFrom?: string; dateTo?: string } = {},
+) {
+  downloadAlertCsv(
+    alerts,
+    {},
+    undefined,
+    {
+      network: filters.network,
+      dateFrom: filters.dateFrom || undefined,
+      dateTo: filters.dateTo || undefined,
+    },
+  )
 }
 
 // Fixed row height in px — keep in sync with the row className below.
@@ -307,7 +303,7 @@ export default function WebhookLog({
           </select>
           {/* exportCSV receives the full filtered set, not the virtual window */}
           <button
-            onClick={() => exportCSV(filteredAlerts)}
+            onClick={() => exportCSV(filteredAlerts, { network: networkFilter === 'all' ? undefined : networkFilter, dateFrom, dateTo })}
             className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
           >
             Export CSV
