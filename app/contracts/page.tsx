@@ -86,6 +86,7 @@ export default function ContractsPage() {
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [displayMode, setDisplayMode] = useState<DisplayMode>('grid')
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
   const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
@@ -133,6 +134,10 @@ export default function ContractsPage() {
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
     }
+    const storedDensity = localStorage.getItem('txwatch:contract-list-density')
+    if (storedDensity === 'compact' || storedDensity === 'comfortable') {
+      setDensity(storedDensity)
+    }
     setMounted(true)
   }, [])
 
@@ -160,6 +165,15 @@ export default function ContractsPage() {
     setDisplayMode(mode)
     try {
       localStorage.setItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE, mode)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const handleDensityChange = (mode: 'comfortable' | 'compact') => {
+    setDensity(mode)
+    try {
+      localStorage.setItem('txwatch:contract-list-density', mode)
     } catch {
       // ignore storage errors
     }
@@ -201,8 +215,16 @@ export default function ContractsPage() {
   const renderCard = (contract: WatchedContract) => {
     const selected = list.selectedIds.includes(contract.id)
     if (displayMode === 'list') {
+      const isCompact = density === 'compact'
       return (
-        <div key={contract.id} className="relative flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-zinc-600 transition-colors">
+        <div
+          key={contract.id}
+          data-testid="contract-list-row"
+          data-density={density}
+          className={`relative flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-600 transition-colors ${
+            isCompact ? 'px-3 py-2 min-h-[44px]' : 'px-4 py-3 min-h-[56px]'
+          }`}
+        >
           <input
             type="checkbox"
             checked={selected}
@@ -212,12 +234,16 @@ export default function ContractsPage() {
           />
           <Link
             href={`/contracts/${contract.id}`}
-            className="flex-1 min-w-0 flex items-center gap-3 hover:text-indigo-400 transition-colors"
+            className={`flex-1 min-w-0 flex items-center gap-3 hover:text-indigo-400 transition-colors ${
+              isCompact ? 'py-1' : 'py-0.5'
+            }`}
           >
             <span className="font-medium text-sm text-zinc-100 truncate">{contract.label}</span>
-            <span className="text-xs text-zinc-500 font-mono truncate hidden sm:block">
-              {contract.contract_id.slice(0, 8)}…{contract.contract_id.slice(-8)}
-            </span>
+            {!isCompact && (
+              <span className="text-xs text-zinc-500 font-mono truncate hidden sm:block">
+                {contract.contract_id.slice(0, 8)}…{contract.contract_id.slice(-8)}
+              </span>
+            )}
             <span className="ml-auto shrink-0">
               <NetworkBadge network={contract.network} />
             </span>
@@ -265,6 +291,8 @@ export default function ContractsPage() {
         onViewModeChange={list.setViewMode}
         displayMode={displayMode}
         onDisplayModeChange={handleDisplayModeChange}
+        density={density}
+        onDensityChange={handleDensityChange}
         hasAnyContracts={hasAnyContracts}
         resultCount={list.filtered.length}
         allVisibleSelected={list.allVisibleSelected}

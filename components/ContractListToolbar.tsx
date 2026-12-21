@@ -17,6 +17,8 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'last-alert', label: 'Last Alert' },
 ]
 
+export type DensityMode = 'comfortable' | 'compact'
+
 interface ContractListToolbarProps {
   search: string
   onSearchChange: (search: string) => void
@@ -29,6 +31,8 @@ interface ContractListToolbarProps {
   onViewModeChange: (viewMode: ViewMode) => void
   displayMode: DisplayMode
   onDisplayModeChange: (displayMode: DisplayMode) => void
+  density?: DensityMode
+  onDensityChange?: (density: DensityMode) => void
   hasAnyContracts: boolean
   resultCount: number
   allVisibleSelected: boolean
@@ -47,6 +51,8 @@ export default function ContractListToolbar({
   onViewModeChange,
   displayMode,
   onDisplayModeChange,
+  density = 'comfortable',
+  onDensityChange,
   hasAnyContracts,
   resultCount,
   allVisibleSelected,
@@ -200,6 +206,35 @@ export default function ContractListToolbar({
                 }`}
               >
                 By Network
+              </button>
+            </div>
+          )}
+
+          {hasAnyContracts && onDensityChange && (
+            <div
+              className="flex items-center rounded-lg bg-zinc-800 border border-zinc-700 p-0.5"
+              role="group"
+              aria-label="Table density"
+            >
+              <button
+                type="button"
+                aria-pressed={density === 'comfortable'}
+                onClick={() => onDensityChange('comfortable')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'comfortable' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Comfortable
+              </button>
+              <button
+                type="button"
+                aria-pressed={density === 'compact'}
+                onClick={() => onDensityChange('compact')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'compact' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Compact
               </button>
             </div>
           )}
