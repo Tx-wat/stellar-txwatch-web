@@ -1,10 +1,6 @@
-import { HORIZON_URLS, SOROBAN_RPC_URLS, isValidUrl } from '@/lib/stellar'
-import { getApiKey } from '@/lib/storage'
-import type { Network, WatchedContract } from '@/types'
 import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
-import { env } from '@/lib/env'
-import { getApiKey } from '@/lib/storage'
-import type { Network } from '@/types'
+import { getApiKey } from '@/lib/credentialStorage'
+import type { Network, WatchedContract } from '@/types'
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
 
@@ -33,18 +29,14 @@ export async function apiFetch<T>(
   }
   const apiKey = getApiKey()
   if (apiKey) {
-    headersRecord['Authorization'] = `Bearer ${apiKey}`
+    headers.set('Authorization', `Bearer ${apiKey}`)
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers,
-  })
   let res: Response
   try {
     res = await fetch(`${BASE_URL}${path}`, {
       ...options,
-      headers: headersRecord,
+      headers,
     })
   } catch (err) {
     if (err instanceof TypeError) {
