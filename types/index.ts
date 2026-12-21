@@ -20,6 +20,8 @@ export interface AppSettings {
   explorer: ExplorerId
   soundNotification: boolean
   pushNotification?: boolean
+  apiKeyStorageMode?: 'local' | 'session'
+  streamTokenStorageMode?: 'local' | 'session'
 }
 
 /** Alert rule configuration for monitoring contract events.

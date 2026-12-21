@@ -57,21 +57,6 @@ export const WatchedContractSchema = z
     notes: z.string().max(1000).optional(),
   })
   .passthrough()
-export const WatchedContractSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  contract_id: z.string(),
-  network: NetworkSchema,
-  rules: z.array(AlertRuleSchema),
-  webhook_url: z.string(),
-  webhook_secret: z.string().optional(),
-  created_at: z.number(),
-  updated_at: z.number(),
-  instanceLiveUntilLedgerSeq: z.number().optional(),
-  enabled: z.boolean().optional(),
-  group: z.string().optional(),
-  notes: z.string().max(MAX_NOTES_LENGTH).optional(),
-})
 
 export const AlertPayloadSchema = z
   .object({
