@@ -3,7 +3,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { WatchedContract } from '@/types'
 import { getContracts, saveContract, deleteContract } from '@/lib/storage'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { checkContractExists } from '@/lib/stellar'
 import { useStorageAdapter } from '@/lib/useStorageAdapter'
 import {
@@ -97,18 +96,7 @@ export function useContracts() {
 
   // Other tabs write to localStorage directly; the storage event only fires
   // in tabs that did not perform the write, so this picks up cross-tab edits.
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    function handleStorageEvent(event: StorageEvent) {
-      if (event.key === STORAGE_KEYS.CONTRACTS) {
-        refresh()
-      }
-    }
-
-    window.addEventListener('storage', handleStorageEvent)
-    return () => window.removeEventListener('storage', handleStorageEvent)
-  }, [refresh])
+  // (Already handled by the mount effect above; kept as a single listener.)
 
   async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)

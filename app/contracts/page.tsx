@@ -15,6 +15,8 @@ import {
 } from '@/lib/contractStatus'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
+import { useAllAlertsFeed, useContractFeed } from '@/hooks/useFeedData'
+import { selectSeverityMixByContract } from '@/lib/alertSeverity'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
 import ContractListToolbar, { DisplayMode } from '@/components/ContractListToolbar'
@@ -100,8 +102,8 @@ export function handleContractGridKeyDown(
 export default function ContractsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [allContracts, setAllContracts] = useState<WatchedContract[]>([])
-  const [mounted, setMounted] = useState(false)
+  const { data: allContracts, state: contractsState, refresh: refreshContracts } = useContractFeed()
+  const mounted = contractsState !== 'loading'
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -163,7 +165,6 @@ export default function ContractsPage() {
 
   useEffect(() => {
     document.title = 'Contracts · TxWatch'
-    setAllContracts(getContracts())
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
@@ -181,7 +182,6 @@ export default function ContractsPage() {
     } catch {
       // ignore
     }
-    setMounted(true)
   }, [])
 
   // Reset infinite scroll when the filtered/sorted dataset changes
@@ -225,7 +225,7 @@ export default function ContractsPage() {
   const handleDeleteSelected = () => {
     deleteContracts(list.selectedIds)
     list.clearSelection()
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   // Downloads only the selected contracts, in the same format as the full export (#653)
@@ -259,7 +259,7 @@ export default function ContractsPage() {
       const bundle = parseShareBundle(text)
       const report = importShareBundle(bundle)
       setBundleImportResult({ imported: report.imported, skipped: report.skipped, invalid: report.invalid })
-      setAllContracts(getContracts())
+      refreshContracts()
     } catch {
       setBundleImportResult({ imported: 0, skipped: 0, invalid: 1 })
     }
@@ -271,7 +271,7 @@ export default function ContractsPage() {
     if (!file) return
     const text = await file.text()
     setImportResult(importContractsFromCsv(text))
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   if (!mounted) return null
