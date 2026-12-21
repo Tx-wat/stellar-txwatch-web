@@ -57,6 +57,12 @@ export interface AlertRule {
  * 
  * Types must stay in sync with the Rust `Contract` struct in stellar-txwatch-core.
  */
+/** A single contract tag. Limits are enforced by lib/tags.ts. */
+export interface ContractTag {
+  key: string
+  value: string
+}
+
 export interface WatchedContract {
   /** Unique identifier for the watched contract */
   id: string
@@ -83,6 +89,8 @@ export interface WatchedContract {
   notes?: string
   /** Optional secondary webhook endpoint used as a fallback. */
   fallback_webhook_url?: string
+  /** Ordered key/value tags attached to the contract. Keys are unique. */
+  tags?: ContractTag[]
   /** When `false`, monitoring is paused for this contract (webhook alerts are not sent). Defaults to `true`/enabled when absent. */
   enabled?: boolean
 }
