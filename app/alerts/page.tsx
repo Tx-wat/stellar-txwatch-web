@@ -10,47 +10,28 @@ import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
 import { truncateId } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
-import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
-import { onStorageError } from '@/lib/storageLogger'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
-  ALERT_FEED_ERROR_COPY,
-  classifyAlertStorageError,
-  summarizeErrorClasses,
-  type AlertFeedErrorClass,
-  type AlertFeedState,
-} from '@/lib/alertFeedState'
+  ALERT_CSV_COLUMNS,
+  DEFAULT_ALERT_CSV_COLUMN_IDS,
+  downloadAlertCsv,
+  type AlertCsvColumnId,
+} from '@/lib/alertCsv'
 
-/** Exports the provided alerts as a CSV file download. */
-function exportAlertHistoryCSV(alerts: AlertPayload[], contractMap: Record<string, WatchedContract>) {
-  const rows = [
-    ['Time', 'Contract', 'Network', 'Rule', 'Rule Name', 'Tx Hash', 'Function', 'Amount', 'Delivery Status', 'Retry Count', 'Last Attempt', 'Latency'],
-    ...alerts.map((a) => [
-      new Date(a.timestamp).toLocaleString(),
-      contractMap[a.contract_id]?.label || a.contract_id,
-      a.network,
-      a.rule_triggered,
-      a.rule_name ?? '',
-      a.transaction_hash,
-      a.function_name ?? 'N/A',
-      a.amount !== undefined ? `${a.amount} XLM` : 'N/A',
-      a.delivery_status ?? 'unknown',
-      a.delivery_retry_count !== undefined ? String(a.delivery_retry_count) : 'N/A',
-      a.delivery_last_attempt ? new Date(a.delivery_last_attempt).toLocaleString() : 'N/A',
-      a.delivery_ms !== undefined
-        ? a.delivery_ms < 1000
-          ? `${a.delivery_ms} ms`
-          : `${(a.delivery_ms / 1000).toFixed(2)} s`
-        : 'N/A',
-    ]),
-  ]
-  const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `alert-history-${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 100)
+function loadSavedCsvColumns(): AlertCsvColumnId[] {
+  if (typeof window === 'undefined') return [...DEFAULT_ALERT_CSV_COLUMN_IDS]
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.ALERTS_CSV_COLUMNS)
+    if (!raw) return [...DEFAULT_ALERT_CSV_COLUMN_IDS]
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_ALERT_CSV_COLUMN_IDS]
+    const valid = parsed.filter((id): id is AlertCsvColumnId =>
+      ALERT_CSV_COLUMNS.some((c) => c.id === id),
+    )
+    return valid.length > 0 ? valid : [...DEFAULT_ALERT_CSV_COLUMN_IDS]
+  } catch {
+    return [...DEFAULT_ALERT_CSV_COLUMN_IDS]
+  }
 }
 
 export default function GlobalAlertsPage() {
@@ -62,6 +43,17 @@ export default function GlobalAlertsPage() {
   const [selectedNetwork, setSelectedNetwork] = useState<Network | 'all'>('all')
   const [selectedContract, setSelectedContract] = useState<string>('all')
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
+  const [showCsvColumns, setShowCsvColumns] = useState(false)
+  const [csvColumns, setCsvColumns] = useState<AlertCsvColumnId[]>(() => loadSavedCsvColumns())
+
+  const toggleCsvColumn = (id: AlertCsvColumnId) => {
+    setCsvColumns((prev) => {
+      const next = prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]
+      const safe = next.length > 0 ? next : prev
+      try { window.localStorage.setItem(STORAGE_KEYS.ALERTS_CSV_COLUMNS, JSON.stringify(safe)) } catch {}
+      return safe
+    })
+  }
 
   const [snoozeTick, setSnoozeTick] = useState(0)
   useEffect(() => {
@@ -171,16 +163,56 @@ export default function GlobalAlertsPage() {
           <p className="text-sm text-zinc-500 mt-1">View alerts across all registered contracts</p>
         </div>
         {filteredAlerts.length > 0 && (
-          <button
-            onClick={() => exportAlertHistoryCSV(filteredAlerts, contractMap)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
-            title="Export filtered alerts as CSV"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-            </svg>
-            Export CSV
-          </button>
+          <div className="relative">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowCsvColumns((v) => !v)}
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+                title="Configure CSV columns"
+                aria-expanded={showCsvColumns}
+                aria-haspopup="menu"
+              >
+                Columns
+              </button>
+              <button
+                onClick={() => {
+                  const selectedContractId = selectedContract === 'all' ? undefined : selectedContract
+                  const contract = selectedContractId ? contractMap[selectedContractId] : undefined
+                  downloadAlertCsv(filteredAlerts, { contractMap }, csvColumns, {
+                    network: selectedNetwork === 'all' ? undefined : selectedNetwork,
+                    contractLabel: contract?.label,
+                    contractId: selectedContractId,
+                  })
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+                title="Export filtered alerts as CSV"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                Export CSV
+              </button>
+            </div>
+            {showCsvColumns && (
+              <div className="absolute right-0 mt-2 w-64 rounded-lg border border-zinc-700 bg-zinc-900 p-3 shadow-xl z-20">
+                <p className="text-xs font-medium text-zinc-400 mb-2">CSV columns</p>
+                <div className="space-y-1 max-h-64 overflow-auto">
+                  {ALERT_CSV_COLUMNS.map((col) => (
+                    <label key={col.id} className="flex items-center gap-2 text-sm text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={csvColumns.includes(col.id)}
+                        onChange={() => toggleCsvColumn(col.id)}
+                        className="rounded border-zinc-600 bg-zinc-800 text-indigo-500"
+                      />
+                      <span>{col.label}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-500">Selection is saved for next time.</p>
+              </div>
+            )}
+          </div>
         )}
       </div>
 

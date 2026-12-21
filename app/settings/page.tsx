@@ -11,6 +11,24 @@ import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampV
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
+const EXPLORERS: Array<{ id: ExplorerId; name: string; description: string }> = [
+  {
+    id: 'stellar-expert',
+    name: 'Stellar Expert',
+    description: 'Rich explorer with contract and transaction details.',
+  },
+  {
+    id: 'stellarchain',
+    name: 'StellarChain',
+    description: 'Alternative block explorer for the Stellar network.',
+  },
+  {
+    id: 'horizon',
+    name: 'Horizon (raw JSON)',
+    description: 'View the raw Horizon API response.',
+  },
+]
+
 /** Ping the configured backend's health endpoint with the current API key. */
 async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
   const baseUrl = process.env.NEXT_PUBLIC_API_URL
@@ -45,9 +63,12 @@ export default function SettingsPage() {
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
   const [revealed, setRevealed] = useState(false)
+  const [apiKeyStorageMode, setApiKeyStorageModeState] = useState<CredentialStorageMode>('local')
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
 
   const [testStatus, setTestStatus] = useState<TestStatus>('idle')
   const [testMessage, setTestMessage] = useState<string | null>(null)
@@ -108,13 +129,30 @@ export default function SettingsPage() {
       return
     }
     setSaving(true)
-    setApiKey(trimmed)
+    setApiKey(trimmed, apiKeyStorageMode)
     setApiKeyState(trimmed)
     setSaving(false)
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
     setToast({ message: 'API key saved', type: 'success' })
+  }
+
+  function handleStorageModeChange(mode: CredentialStorageMode) {
+    if (mode === apiKeyStorageMode) return
+    const confirmation = mode === 'session'
+      ? 'Move this API key to session storage? It will be removed when you close this tab.'
+      : 'Move this API key to persistent local storage? It will remain after browser restarts.'
+    if (!window.confirm(confirmation)) return
+
+    if (typeof setApiKeyStorageMode === 'function') setApiKeyStorageMode(mode)
+    setApiKeyStorageModeState(mode)
+    setToast({
+      message: mode === 'session'
+        ? 'API key moved to session storage'
+        : 'API key moved to local storage',
+      type: 'success',
+    })
   }
 
   function handleClear() {
@@ -192,10 +230,37 @@ export default function SettingsPage() {
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Stored locally in your browser under <code className="text-zinc-400 font-mono">txwatch_api_key</code>.
-              Sent as a Bearer token on every request to the txwatch-core API.
+              Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
+              session storage is removed when this tab closes.
             </p>
           </div>
+
+          <fieldset>
+            <legend className="block text-sm font-medium text-zinc-300 mb-1.5">Credential storage</legend>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="API key storage mode">
+              {(['local', 'session'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={apiKeyStorageMode === mode}
+                  onClick={() => handleStorageModeChange(mode)}
+                  className={`px-3 py-2 rounded-lg border text-sm transition-colors ${
+                    apiKeyStorageMode === mode
+                      ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {mode === 'local' ? 'Local storage' : 'Session storage'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">
+              {apiKeyStorageMode === 'session'
+                ? 'Active mode: Session — this key is cleared when the tab closes.'
+                : 'Active mode: Local — this key persists across browser restarts.'}
+            </p>
+          </fieldset>
 
           {apiKey && !editing ? (
             <>
@@ -581,6 +646,8 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )

@@ -18,6 +18,7 @@ import {
   deleteRuleTemplate,
   onRuleTemplatesChange,
 } from '@/lib/ruleTemplates'
+import { RULE_EDITOR_REGISTRY, RULE_TYPE_ORDER } from './rules/registry'
 
 const RULE_TYPES: AlertRuleType[] = [
   'AnyTransaction',
@@ -726,87 +727,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           <RuleDocsDrawer type={draft.type} />
         </div>
 
-        {/* LargeTransfer inputs */}
-        {draft.type === 'LargeTransfer' && (
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Asset <span className="text-zinc-600">(optional — SAC/token contract ID)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. C... (leave empty for XLM)"
-                value={draft.asset ?? ''}
-                onChange={(e) => handleAssetChange(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-              {decimalsLoading && (
-                <p className="text-xs text-zinc-500 mt-1">Fetching token decimals…</p>
-              )}
-              {!decimalsLoading && decimalsError && (
-                <p className="text-xs text-red-400 mt-1">{decimalsError}</p>
-              )}
-              {!decimalsLoading && !decimalsError && tokenDecimals !== null && (
-                <p className="text-xs text-zinc-500 mt-1">Token decimals: {tokenDecimals}</p>
-              )}            </div>
-            {draft.asset ? (
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1">
-                  Threshold (token units)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 1000"
-                  value={draft.threshold ?? ''}
-                  onChange={(e) =>
-                    updateDraft({ threshold: parseFloat(e.target.value) || undefined })
-                  }
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-                />
-                {liveThresholdError && <p className="text-xs text-red-400 mt-1">{liveThresholdError}</p>}
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1">
-                  Threshold (XLM)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 10000"
-                  value={draft.threshold_xlm ?? ''}
-                  onChange={(e) =>
-                    updateDraft({ threshold_xlm: parseFloat(e.target.value) || undefined })
-                  }
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-                />
-                {liveThresholdError && <p className="text-xs text-red-400 mt-1">{liveThresholdError}</p>}
-              </div>
-            )}
-          </div>
-        )}
-
-        {draft.type === 'HighFee' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Threshold (stroops) <span className="text-zinc-600">(1 XLM = 10,000,000 stroops)</span>
-            </label>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              placeholder="e.g. 100000"
-              value={draft.threshold_stroops ?? ''}
-              onChange={(e) => updateDraft({ threshold_stroops: parseInt(e.target.value, 10) || undefined })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        )}
-
-        {/* FunctionCalled input */}
+        {/* Per-type editor fields (registry-driven, issue #781) */}
         {hasSpec && (
           <datalist id={datalistId}>
             {specFunctions.map((name) => (
@@ -819,123 +740,31 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           <p className="text-xs text-zinc-500">Loading contract functions…</p>
         )}
 
-        {draft.type === 'FunctionCalled' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">Function Name</label>
-            <input
-              type="text"
-              list={hasSpec ? datalistId : undefined}
-              placeholder="e.g. transfer"
-              value={draft.function_name ?? ''}
-              onChange={(e) => updateDraft({ function_name: e.target.value })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
+        {(() => {
+          const entry = RULE_EDITOR_REGISTRY[draft.type]
+          const Editor = entry?.Editor
+          if (!Editor) return null
+          return (
+            <Editor
+              draft={draft}
+              updateDraft={updateDraft}
+              ctx={{
+                exportedFunctions,
+                specFunctions,
+                specLoading,
+                hasSpec,
+                datalistId,
+                decimalsLoading,
+                decimalsError,
+                tokenDecimals,
+                liveThresholdError,
+                liveFunctionNameError,
+                onAssetChange: handleAssetChange,
+                wrapRuleOptions: WRAP_RULE_OPTIONS,
+              }}
             />
-            {liveFunctionNameError && <p className="text-xs text-red-400 mt-1">{liveFunctionNameError}</p>}
-          </div>
-        )}
-
-        {/* AdminFunctionCalled input */}
-        {draft.type === 'AdminFunctionCalled' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Function Names <span className="text-zinc-600">(comma separated)</span>
-            </label>
-            <input
-              type="text"
-              list={hasSpec ? datalistId : undefined}
-              placeholder="e.g. set_admin, upgrade, migrate"
-              value={draft.function_names?.join(', ') ?? ''}
-              onChange={(e) =>
-                updateDraft({
-                  function_names: e.target.value
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        )}
-
-        {/* SourceAccountMatch input */}
-        {draft.type === 'SourceAccountMatch' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Source Account <span className="text-zinc-600">(Stellar G-address)</span>
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. GABC...XYZ"
-              value={draft.source_account ?? ''}
-              onChange={(e) => updateDraft({ source_account: e.target.value.trim() || undefined })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-            <p className="text-xs text-zinc-500 mt-1">
-              Triggers when a transaction's source account matches this address.
-            </p>
-          </div>
-        )}
-
-        {/* TimeWindow inputs */}
-        {draft.type === 'TimeWindow' && (
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                UTC Hours{' '}
-                <span className="text-zinc-600">(comma separated, 0–23, optional)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. 9, 10, 11, 14"
-                value={draft.hours_utc?.join(', ') ?? ''}
-                onChange={(e) =>
-                  updateDraft({ hours_utc: parseIntList(e.target.value) })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Weekdays{' '}
-                <span className="text-zinc-600">
-                  (comma separated, 0=Mon … 6=Sun, optional)
-                </span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. 0, 1, 2, 3, 4"
-                value={draft.weekdays?.join(', ') ?? ''}
-                onChange={(e) =>
-                  updateDraft({ weekdays: parseIntList(e.target.value) })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Wrap Rule <span className="text-zinc-600">(optional — apply window to this rule type)</span>
-              </label>
-              <select
-                value={draft.wrap_rule ?? ''}
-                onChange={(e) =>
-                  updateDraft({ wrap_rule: e.target.value || undefined })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="">— none —</option>
-                {WRAP_RULE_OPTIONS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              <p className="text-xs text-zinc-500 mt-1">
-                When set, the time window constrains this inner rule type instead of all transactions.
-              </p>
-            </div>
-          </div>
-        )}
+          )
+        })()}
 
         {/* Optional rule name */}
         <div>
