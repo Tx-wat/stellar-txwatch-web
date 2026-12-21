@@ -26,6 +26,13 @@ import {
 import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { sendTestWebhook } from '@/lib/api'
 import {
+  buildTimeline,
+  getChangeLog,
+  recordContractChange,
+  type ContractChange,
+  type ContractChangeKind,
+} from '@/lib/contractChangeLog'
+import {
   detectSecretMode,
   isEnvReference,
   validateWebhookSecret,
@@ -168,6 +175,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     { id: 'overview', label: 'Overview' },
     { id: 'rules', label: 'Alert Rules' },
     { id: 'webhooks', label: 'Webhook History' },
+    { id: 'activity', label: 'Activity' },
   ] as const
   type TabId = (typeof TABS)[number]['id']
   const [activeTab, setActiveTab] = useState<TabId>('overview')
@@ -276,8 +284,21 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     }
     setContract(c)
     setAlerts(getAlerts(params.id))
+    setChangeLog(getChangeLog())
     recordView(params.id)
   }, [params.id, recordView])
+
+  // Configuration edits and alerts merged into one newest-first timeline (#832).
+  const [changeLog, setChangeLog] = useState<ContractChange[]>([])
+  const timeline = useMemo(
+    () => buildTimeline(alerts, changeLog, params.id),
+    [alerts, changeLog, params.id]
+  )
+
+  function logChange(kind: ContractChangeKind, summary: string) {
+    recordContractChange(params.id, kind, summary)
+    setChangeLog(getChangeLog())
+  }
 
   const [snoozeTick, setSnoozeTick] = useState(0)
   useEffect(() => {
@@ -496,6 +517,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     saveContract(updated)
     setContract(updated)
     setEditedRules(rules)
+    logChange('rules', `Alert rules updated (${rules.length} rule${rules.length === 1 ? '' : 's'})`)
     setShowEditRules(false)
     trackEvent('rule_edit_saved', { contractId: params.id, ruleCount: rules.length })
     addToast('Alert rules saved', 'success')
@@ -513,6 +535,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     const updated = { ...contract!, webhook_url: trimmed }
     saveContract(updated)
     setContract(updated)
+    logChange('webhook', 'Webhook URL changed')
     setEditingWebhook(false)
     setWebhookSaving(false)
     trackEvent('webhook_url_updated', { contractId: contract!.id })
@@ -590,6 +613,20 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     }
     saveContract(updated)
     setContract(updated)
+    const changedFields: string[] = []
+    if (trimmedLabel !== contract!.label) changedFields.push('label')
+    if (trimmedWebhookUrl !== contract!.webhook_url || trimmedFallbackUrl !== (contract!.fallback_webhook_url ?? '')) {
+      changedFields.push('webhook URLs')
+    }
+    if ((updated.webhook_secret ?? '') !== (contract!.webhook_secret ?? '')) changedFields.push('webhook secret')
+    if ((updated.notes ?? '') !== (contract!.notes ?? '')) changedFields.push('notes')
+    if (JSON.stringify(normalizedTags) !== JSON.stringify(contract!.tags ?? [])) changedFields.push('tags')
+    if (changedFields.length > 0) {
+      const kind: ContractChangeKind = changedFields.includes('webhook secret') || changedFields.includes('webhook URLs')
+        ? 'webhook'
+        : 'metadata'
+      logChange(kind, `Updated ${changedFields.join(', ')}`)
+    }
     setShowEditMetadata(false)
     addToast('Contract details saved', 'success')
     trackEvent('rule_edit_saved', { contractId: params.id })
@@ -1029,6 +1066,51 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       </div>
       </div>
       {/* end Overview tab */}
+
+      {/* Activity tab (#832): alerts and configuration changes, newest first */}
+      <div
+        id="contract-tabpanel-activity"
+        role="tabpanel"
+        aria-labelledby="contract-tab-activity"
+        hidden={activeTab !== 'activity'}
+        className="space-y-4"
+      >
+        <h2 className="text-lg font-semibold text-zinc-100">Activity</h2>
+        {timeline.length === 0 ? (
+          <p className="text-sm text-zinc-500">No alerts or configuration changes yet.</p>
+        ) : (
+          <ol className="space-y-2" aria-label="Contract activity timeline">
+            {timeline.map((entry) => (
+              <li key={entry.key}>
+                <button
+                  type="button"
+                  onClick={() => selectTab(entry.tab)}
+                  className="w-full text-left flex items-start gap-3 px-4 py-3 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-zinc-600 transition-colors"
+                >
+                  <span
+                    className={`mt-0.5 shrink-0 text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                      entry.type === 'alert' ? 'bg-rose-500/10 text-rose-300' : 'bg-indigo-500/10 text-indigo-300'
+                    }`}
+                  >
+                    {entry.type === 'alert' ? 'Alert' : 'Change'}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm text-zinc-200 break-words">
+                      {entry.type === 'alert'
+                        ? `${entry.alert.rule_name ?? entry.alert.rule_triggered}${entry.alert.function_name ? ` · ${entry.alert.function_name}` : ''}`
+                        : entry.change.summary}
+                    </span>
+                    <span className="block text-xs text-zinc-500 mt-0.5">
+                      {formatDate(entry.timestamp)}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      {/* end Activity tab */}
 
       {/* Alert Rules tab */}
       <div
