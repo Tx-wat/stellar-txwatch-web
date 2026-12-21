@@ -324,6 +324,7 @@ export async function sendTestWebhook(
       'TEST_HASH_0000000000000000000000000000000000000000000000000000000000000000',
     timestamp: Date.now(),
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
+    ...(signers && signers.length > 0 ? { signers } : {}),
   }
 
   // Callers pass their own AbortSignal; without one, fall back to a timeout
@@ -337,6 +338,8 @@ export async function sendTestWebhook(
     const ms = typeof timeoutOrSignal === 'number' ? timeoutOrSignal : 10000
     timeoutId = setTimeout(() => controller.abort(), ms)
     requestSignal = controller.signal
+  } else {
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -367,5 +370,29 @@ export async function sendTestWebhook(
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId)
     }
+  }
+}
+
+/** Result of reading response headers from the app's own origin (issue #846). */
+export type AppHeaderProbeResult =
+  | { ok: true; status: number; headers: Record<string, string> }
+  | { ok: false; message: string }
+
+/**
+ * Fetches the app's own page and returns its response headers with lowercase
+ * names. Used by the readiness panel to check security headers and CSP. The
+ * body is discarded.
+ */
+export async function probeAppHeaders(url: string): Promise<AppHeaderProbeResult> {
+  try {
+    const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+    const headers: Record<string, string> = {}
+    res.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value
+    })
+    res.body?.cancel().catch(() => undefined)
+    return { ok: true, status: res.status, headers }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Probe failed' }
   }
 }

@@ -164,7 +164,7 @@ function CompareViewContent() {
             <span>/</span>
             <span className="text-zinc-200">Compare</span>
           </div>
-          <h1 className="text-2xl font-bold text-zinc-100">Compare Contracts</h1>
+          <h1 data-tour-compare-contracts className="text-2xl font-bold text-zinc-100">Compare Contracts</h1>
           <p className="text-sm text-zinc-500 mt-1">
             Side-by-side alert history aligned on a shared timeline axis
           </p>

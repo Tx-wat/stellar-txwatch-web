@@ -73,7 +73,7 @@ export default function DashboardPage() {
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-zinc-100">Dashboard</h1>
+            <h1 data-tour-dashboard className="text-2xl font-bold text-zinc-100">Dashboard</h1>
             <ApiModeBadge />
           </div>
           <p className="text-sm text-zinc-500 mt-1">Monitor your Soroban contracts in real time</p>

@@ -187,7 +187,7 @@ export default function SettingsPage() {
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
@@ -335,7 +335,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.

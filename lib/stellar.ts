@@ -161,7 +161,7 @@ export function explorerContractUrl(
  */
 export async function fetchNativeBalance(network: Network, accountId: string): Promise<string | null> {
   if (!StrKey.isValidEd25519PublicKey(accountId)) return null
-  const server = new Horizon.Server(DEFAULT_HORIZON_URLS[network])
+  const server = new Horizon.Server(HORIZON_DEFAULTS[network])
   const account = await server.accounts().accountId(accountId).call()
   const native = account.balances.find((balance) => balance.asset_type === 'native')
   return native?.balance ?? null
@@ -218,15 +218,6 @@ export function validateContractId(id: string): ContractIdValidationResult {
     }
   }
   return { valid: true }
-}
-
-export function isValidUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-  } catch {
-    return false
-  }
 }
 
 // ---------------------------------------------------------------------------

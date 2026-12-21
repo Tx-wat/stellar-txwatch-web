@@ -6,7 +6,6 @@ import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { checkContractExists } from '@/lib/stellar'
 import { useStorageAdapter } from '@/lib/useStorageAdapter'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
   isApiConfigured,
   fetchContractsFromApi,
@@ -94,14 +93,8 @@ export function useContracts() {
 
   useEffect(() => {
     refresh()
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEYS.CONTRACTS || event.key === null) refresh()
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
   }, [refresh])
 
-  function add(contract: WatchedContract) {
   // Other tabs write to localStorage directly; the storage event only fires
   // in tabs that did not perform the write, so this picks up cross-tab edits.
   useEffect(() => {
@@ -122,9 +115,6 @@ export function useContracts() {
     refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
-      void saveContractToApi(contract)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
       try {
         await saveContractToApi(contract)
         setSyncStatus('synced')
@@ -135,14 +125,11 @@ export function useContracts() {
     }
   }
 
-  function remove(id: string) {
+  async function remove(id: string): Promise<void> {
     deleteContract(id)
     refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
-      void deleteContractFromApi(id)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
       try {
         await deleteContractFromApi(id)
         setSyncStatus('synced')
