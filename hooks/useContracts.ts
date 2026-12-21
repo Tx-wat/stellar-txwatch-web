@@ -6,7 +6,6 @@ import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { checkContractExists } from '@/lib/stellar'
 import { useStorageAdapter } from '@/lib/useStorageAdapter'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
   isApiConfigured,
   fetchContractsFromApi,
