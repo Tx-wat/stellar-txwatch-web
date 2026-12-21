@@ -33,6 +33,8 @@ export const STORAGE_KEYS = {
   ENDPOINT_HEALTH: 'txwatch_endpoint_health',
   /** localStorage — capped webhook test outcomes per contract (secret-free) */
   WEBHOOK_TEST_HISTORY: 'txwatch_webhook_test_history',
+  /** localStorage — non-secret attributes of the last successful registration (prefill) */
+  LAST_REGISTRATION: 'txwatch_last_registration',
   /** localStorage — last storage quota band the user dismissed ('warning' | 'critical') */
   STORAGE_BANNER_DISMISSED: 'txwatch_storage_banner_dismissed',
 } as const
