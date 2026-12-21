@@ -298,16 +298,11 @@ export async function fetchTokenDecimals(
 
 /**
  * Sends a mock alert payload to a webhook URL so users can verify delivery
- * before going live. The fourth argument accepts either a timeout in
- * milliseconds or an AbortSignal supplied by the caller.
+ * before going live. Resolves with the HTTP status for any response, including
+ * non-2xx (check `ok`). Rejects only when no response arrives (timeout or
+ * network error). The fourth argument accepts either a timeout in milliseconds
+ * or an AbortSignal supplied by the caller.
  */
-export interface TestWebhookResult {
-  status: number
-  ok: boolean
-  /** First 200 chars of the response body, for display purposes. */
-  bodyPreview: string
-}
-
 export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,

@@ -223,7 +223,11 @@ export default function ContractsPage() {
   }
 
   const handleDeleteSelected = () => {
-    deleteContracts(list.selectedIds)
+    const selectedIds = Array.from(new Set(list.selectedIds))
+    const snapshots = getContracts()
+      .filter((contract) => selectedIds.includes(contract.id))
+      .map((contract) => ({ contract, alerts: getAlerts(contract.contract_id) }))
+    deleteContracts(selectedIds)
     list.clearSelection()
     refreshContracts()
   }
@@ -477,6 +481,37 @@ export default function ContractsPage() {
           onClearSelection={list.clearSelection}
           onDeleteSelected={handleDeleteSelected}
         />
+      )}
+
+      {undoBatch && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 shadow-lg"
+        >
+          <p className="text-sm text-zinc-300">
+            Deleted{' '}
+            <span className="text-zinc-100 font-medium">
+              {undoBatch.members.length === 1
+                ? undoBatch.members[0].contract.label
+                : `${undoBatch.members.length} contracts`}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={handleUndoBatch}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoBatch(null)}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* Recently Viewed section — shown when there are contracts and the user
