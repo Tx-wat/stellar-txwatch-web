@@ -84,7 +84,7 @@ export async function deleteContractFromApi(id: string): Promise<void> {
  * Pings the txwatch-core health endpoint with the stored API key.
  * Falls back to the root path when /health is not exposed.
  */
-export async function testApiConnection(): Promise<{
+export async function testApiConnection(signal?: AbortSignal): Promise<{
   ok: boolean
   status: number
   message: string
@@ -103,8 +103,8 @@ export async function testApiConnection(): Promise<{
       headers.set(name, value)
     }
 
-    const res = await fetch(`${BASE_URL}/health`, { headers })
-    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers }) : res
+    const res = await fetch(`${BASE_URL}/health`, { headers, signal })
+    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers, signal }) : res
     const ok = target.ok
     return {
       ok,
@@ -116,6 +116,7 @@ export async function testApiConnection(): Promise<{
           : `Server returned ${target.status}`,
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
     return {
       ok: false,
       status: 0,

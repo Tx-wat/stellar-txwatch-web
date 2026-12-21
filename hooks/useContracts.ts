@@ -1,12 +1,9 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import { WatchedContract } from '@/types'
-import { getContracts, saveContract, deleteContract } from '@/lib/storage'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { getContractsSnapshot, saveContract, deleteContract, onContractsChange } from '@/lib/storage'
 import { checkContractExists } from '@/lib/stellar'
-import { useStorageAdapter } from '@/lib/useStorageAdapter'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
   isApiConfigured,
   fetchContractsFromApi,
@@ -63,19 +60,31 @@ export async function checkContractsExistence(
 
 const UNDO_WINDOW_MS = 8000
 
+const EMPTY_CONTRACTS: WatchedContract[] = []
+
+function subscribeToContracts(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  return onContractsChange(callback)
+}
+
+function getServerContractsSnapshot(): WatchedContract[] {
+  return EMPTY_CONTRACTS
+}
+
+/**
+ * Reads directly from lib/storage.ts (not useStorageAdapter) so this hook
+ * keeps working when rendered outside a StorageProvider, e.g. in tests.
+ */
 export function useContracts() {
-  const [contracts, setContracts] = useState<WatchedContract[]>(() =>
-    typeof window === 'undefined' ? [] : getContracts()
+  const contracts = useSyncExternalStore(
+    subscribeToContracts,
+    getContractsSnapshot,
+    getServerContractsSnapshot
   )
   const [missingIds, setMissingIds] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
-
-  const refresh = useCallback(() => {
-    setContracts(getContracts())
-    setLoading(false)
-  }, [])
 
   const syncFromApi = useCallback(async () => {
     if (!isApiConfigured()) return
@@ -83,48 +92,18 @@ export function useContracts() {
     try {
       const remote = await fetchContractsFromApi()
       for (const contract of remote) saveContract(contract)
-      refresh()
       setSyncStatus('synced')
       setLastSyncedAt(Date.now())
     } catch {
       setSyncStatus('error')
       setLastSyncedAt(Date.now())
     }
-  }, [refresh])
-
-  useEffect(() => {
-    refresh()
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEYS.CONTRACTS || event.key === null) refresh()
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [refresh])
-
-  function add(contract: WatchedContract) {
-  // Other tabs write to localStorage directly; the storage event only fires
-  // in tabs that did not perform the write, so this picks up cross-tab edits.
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    function handleStorageEvent(event: StorageEvent) {
-      if (event.key === STORAGE_KEYS.CONTRACTS) {
-        refresh()
-      }
-    }
-
-    window.addEventListener('storage', handleStorageEvent)
-    return () => window.removeEventListener('storage', handleStorageEvent)
-  }, [refresh])
+  }, [])
 
   async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)
-    refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
-      void saveContractToApi(contract)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
       try {
         await saveContractToApi(contract)
         setSyncStatus('synced')
@@ -135,14 +114,10 @@ export function useContracts() {
     }
   }
 
-  function remove(id: string) {
+  async function remove(id: string): Promise<void> {
     deleteContract(id)
-    refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
-      void deleteContractFromApi(id)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
       try {
         await deleteContractFromApi(id)
         setSyncStatus('synced')
@@ -155,13 +130,15 @@ export function useContracts() {
 
   function update(contract: WatchedContract) {
     saveContract(contract)
-    refresh()
   }
 
   function removeMissing() {
     missingIds.forEach((id) => deleteContract(id))
     setMissingIds([])
-    refresh()
+  }
+
+  function refresh() {
+    setLoading(false)
   }
 
   return {

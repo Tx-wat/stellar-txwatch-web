@@ -1,6 +1,6 @@
 import { WatchedContract, AlertPayload } from '@/types'
 import { StorageAdapter, StorageChange, StorageListener } from '@/lib/storageAdapter'
-import { computeLastAlertTimes } from '@/lib/storage'
+import { computeLastAlertTimes, deriveAlertId } from '@/lib/storage'
 
 /**
  * Non-persistent StorageAdapter for tests and other environments without
@@ -63,13 +63,27 @@ export class InMemoryStorageAdapter implements StorageAdapter {
   }
 
   async addAlert(alert: AlertPayload) {
-    this.alerts = [...this.alerts, { ...alert }]
+    const id = alert.id ?? deriveAlertId(alert)
+    const normalized = { ...alert, id }
+    const matchIndex = this.alerts.findIndex((a) => a.id === id)
+    this.alerts =
+      matchIndex === -1
+        ? [...this.alerts, normalized]
+        : this.alerts.map((a, i) => (i === matchIndex ? normalized : a))
     this.notify('alerts')
   }
 
   async getTodayAlertCount() {
     const start = new Date().setHours(0, 0, 0, 0)
     return this.alerts.filter((a) => a.timestamp >= start).length
+  }
+
+  getContractsSnapshot() {
+    return this.contracts
+  }
+
+  getAllAlertsSnapshot() {
+    return this.alerts
   }
 
   subscribe(listener: StorageListener) {
