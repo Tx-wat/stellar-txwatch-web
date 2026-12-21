@@ -139,7 +139,16 @@ export default function ContractsPage() {
   }, [list.filtered])
 
   const toggleGroup = (key: string) => {
-    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      try {
+        const keys = Object.entries(next).filter(([, v]) => v).map(([k]) => k)
+        localStorage.setItem(STORAGE_KEYS.CONTRACT_GROUPS_COLLAPSED, JSON.stringify(keys))
+      } catch {
+        // ignore
+      }
+      return next
+    })
   }
 
   useEffect(() => {
@@ -148,6 +157,19 @@ export default function ContractsPage() {
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
+    }
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CONTRACT_GROUPS_COLLAPSED)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          const next: Record<string, boolean> = {}
+          for (const k of parsed) if (typeof k === 'string') next[k] = true
+          setCollapsedGroups(next)
+        }
+      }
+    } catch {
+      // ignore
     }
     setMounted(true)
   }, [])
@@ -422,19 +444,32 @@ export default function ContractsPage() {
           {(Object.entries(NETWORK_LABELS) as [Network, string][]).map(([network, label]) => {
             const networkContracts = list.grouped[network]
             if (networkContracts.length === 0) return null
+            const key = `network:${network}`
+            const collapsed = !!collapsedGroups[key]
             return (
               <section key={network}>
                 <h2 className="text-lg font-semibold text-zinc-300 mb-3 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-zinc-500" />
-                  {label}
-                  <span className="text-sm font-normal text-zinc-500">({networkContracts.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(key)}
+                    aria-expanded={!collapsed}
+                    aria-controls={`group-section-${key}`}
+                    className="flex items-center gap-2 text-left hover:text-zinc-100"
+                  >
+                    <span aria-hidden="true" className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}>▾</span>
+                    {label}
+                    <span className="text-sm font-normal text-zinc-500">({networkContracts.length})</span>
+                  </button>
                 </h2>
-                <div
-                  className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-                  onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
-                >
-                  {networkContracts.map(renderCard)}
-                </div>
+                {!collapsed && (
+                  <div
+                    id={`group-section-${key}`}
+                    className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
+                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
+                  >
+                    {networkContracts.map(renderCard)}
+                  </div>
+                )}
               </section>
             )
           })}
