@@ -47,6 +47,24 @@ chore: update deps
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please): commits on `main` are collected into a release PR that bumps the version and updates `CHANGELOG.md`. Merging it tags the release, publishes GitHub release notes and pushes the Docker image to GHCR. `feat` bumps the minor version, `fix` the patch, and a `!` / `BREAKING CHANGE:` footer the major (the minor while still on `0.x`).
 
+## Bundle size budgets
+
+Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
+job in `.github/workflows/ci.yml` runs on every pull request. It builds the PR branch and the base branch,
+comments the per-route size diff on the PR, and fails when any budget is exceeded.
+
+To check locally, run `npm run build` followed by `npm run size`.
+
+### Changing a budget
+
+- **Raising a limit** (a new feature legitimately adds weight): edit the `limit` for that route in
+  `.size-limit.cjs`, and explain the increase in the PR description. Reviewers should confirm the
+  growth is intended.
+- **Lowering a limit** (after a lazy-loading or optimisation change): lower the `limit` to a value just
+  above the new measured size, so future regressions are caught. Run `npm run size` to read the measured
+  sizes before choosing the number.
+- Do not raise a limit only to make CI pass. Find the chunk that grew first.
+
 ## TypeScript types
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
