@@ -63,6 +63,10 @@ export function formatRuleSummary(rule: AlertRule): string {
       if (rule.wrap_rule) parts.push(`wraps: ${rule.wrap_rule}`)
       return parts.join(' · ') || 'time window'
     }
+    case 'LedgerSequenceRange':
+      return rule.ledger_from !== undefined && rule.ledger_to !== undefined
+        ? `Ledger ${rule.ledger_from}–${rule.ledger_to}`
+        : 'ledger range'
     default:
       return ''
   }
