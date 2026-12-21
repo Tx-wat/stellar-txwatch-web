@@ -7,6 +7,7 @@ import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
+import NetworkHealthTiles from '@/components/NetworkHealthTiles'
 import { Network } from '@/types'
 
 export default function DashboardPage() {
@@ -140,6 +141,9 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Network health */}
+      <NetworkHealthTiles />
 
       {/* Contract list */}
       {contracts.length === 0 ? (

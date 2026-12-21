@@ -1,5 +1,6 @@
 import { Network } from '@/types'
 import { StrKey, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { probeAndRecord, type EndpointProbe } from '@/lib/endpointHealth'
 
 const HORIZON_DEFAULTS: Record<Network, string> = {
   mainnet: 'https://horizon.stellar.org',
@@ -306,6 +307,11 @@ function normalizeArgs(
   return { network: (networks.includes(b) ? b : 'testnet') as Network, contractId: a }
 }
 
+/** User-triggered health probe for a network's Soroban RPC. Records the outcome. */
+export function probeNetworkNow(network: Network): Promise<EndpointProbe> {
+  return probeAndRecord(network, (n) => sorobanRpc(n, 'getLatestLedger', {}))
+}
+
 export interface ContractExistsResult {
   exists: boolean
   error?: string
@@ -317,10 +323,12 @@ export async function checkContractExists(
 ): Promise<ContractExistsResult> {
   const { network, contractId } = normalizeArgs(first, second)
   try {
-    const result = await sorobanRpc<{
-      entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
-    }>(network, 'getLedgerEntries', { keys: [contractId] })
-    const exists = (result.entries ?? []).some((entry) => entry != null)
+    const result = await probeAndRecord(network, () =>
+      sorobanRpc<{
+        entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
+      }>(network, 'getLedgerEntries', { keys: [contractId] }),
+    )
+    const exists = ((result as { entries?: Array<unknown> }).entries ?? []).some((entry) => entry != null)
     return { exists }
   } catch (err) {
     return { exists: false, error: err instanceof Error ? err.message : String(err) }
