@@ -11,6 +11,7 @@ import {
   restoreContract,
   addAlert,
 } from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import {
   truncateId,
   explorerContractUrl,
@@ -260,11 +261,23 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     recordView(params.id)
   }, [params.id, recordView])
 
+  const [snoozeTick, setSnoozeTick] = useState(0)
+  useEffect(() => {
+    return onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+  }, [])
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
+  }, [])
+
   const filteredAlerts = useMemo(() => {
-    if (!searchHash) return alerts
+    void snoozeTick
+    const now = Date.now()
+    const visible = alerts.filter((a) => !isAlertSnoozed(a, now))
+    if (!searchHash) return visible
     const searchLower = searchHash.toLowerCase()
-    return alerts.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash])
+    return visible.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, snoozeTick])
 
   useEffect(() => {
     if (!contract) return
@@ -988,8 +1001,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       >
       {/* Active Rules */}
       <div>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-lg font-semibold text-zinc-100">Active Rules</h2>
+        <div className="flex items-center justify-end gap-2 mb-3">
           {contract.rules.length > 0 && (
             <button
               type="button"
@@ -1000,23 +1012,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
             </button>
           )}
         </div>
-        {contract.rules.length === 0 ? (
-          <p className="text-sm text-zinc-500">No rules configured.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {contract.rules.map((rule, i) => (
-              <div key={i} className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2">
-                <AlertRuleBadge type={rule.type} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ActiveRulesList rules={contract.rules} contractId={contract.contract_id} />
       </div>
 
       {/* Activity Heatmap */}

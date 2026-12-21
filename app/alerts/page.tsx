@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from 'react'
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
 import { onAlertsChange } from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import { WatchedContract, AlertPayload, Network } from '@/types'
 import { formatDate } from '@/lib/format'
 import { formatAmountValue } from '@/lib/formatAmount'
@@ -53,6 +54,7 @@ export default function GlobalAlertsPage() {
   const [selectedContract, setSelectedContract] = useState<string>('all')
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
 
+  const [snoozeTick, setSnoozeTick] = useState(0)
   useEffect(() => {
     const loadAlerts = () => {
       const alerts = loadAllAlerts()
@@ -64,8 +66,14 @@ export default function GlobalAlertsPage() {
     const unsubscribe = onAlertsChange(() => {
       loadAlerts()
     })
+    const unsubSnooze = onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+    return () => { unsubscribe(); unsubSnooze() }
+  }, [])
 
-    return () => unsubscribe()
+  // Re-evaluate snooze expiry periodically so suppressed entries restore silently.
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
   }, [])
 
   const contractMap = useMemo(() => {
@@ -75,7 +83,9 @@ export default function GlobalAlertsPage() {
   }, [contracts])
 
   const filteredAlerts = useMemo(() => {
-    let filtered = [...allAlerts]
+    void snoozeTick
+    const now = Date.now()
+    let filtered = allAlerts.filter((a) => !isAlertSnoozed(a, now))
 
     if (selectedNetwork !== 'all') {
       filtered = filtered.filter(a => a.network === selectedNetwork)
