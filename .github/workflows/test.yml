@@ -1,8 +1,14 @@
 name: Test
 on: [push, pull_request]
+concurrency:
+  # One run per ref. Superseded PR runs are cancelled; branch pushes keep running to completion.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

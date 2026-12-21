@@ -55,6 +55,7 @@ export const WatchedContractSchema = z
     enabled: z.boolean().optional().default(true),
     group: z.string().optional(),
     notes: z.string().max(1000).optional(),
+    tags: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
   })
   .passthrough()
 export const WatchedContractSchema = z.object({
@@ -71,6 +72,7 @@ export const WatchedContractSchema = z.object({
   enabled: z.boolean().optional(),
   group: z.string().optional(),
   notes: z.string().max(MAX_NOTES_LENGTH).optional(),
+  tags: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
 })
 
 export const AlertPayloadSchema = z

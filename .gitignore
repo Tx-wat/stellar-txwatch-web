@@ -36,6 +36,13 @@ yarn-error.log*
 # local env files
 .env*.local
 *.local
+*.local.json
+
+# local tool settings
+.claude/settings.local.json
+
+# TypeScript build cache
+*.tsbuildinfo
 
 # vercel
 .vercel

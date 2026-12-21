@@ -1,20 +1,55 @@
 'use client'
 
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
+import { useEffect, useRef, useState } from 'react'
+import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { useContracts } from '@/hooks/useContracts'
 import { useTodayAlertCount, useLastAlertTimes } from '@/hooks/useAlerts'
 import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
+import NetworkHealthTiles from '@/components/NetworkHealthTiles'
+import StorageQuotaBanner from '@/components/StorageQuotaBanner'
 import { Network } from '@/types'
 import { selectContractCountsByGroup, selectContractCountsByNetwork } from '@/lib/alertSelectors'
 import { useMemo } from 'react'
+
+const NetworkPie = dynamic(() => import('@/components/NetworkPie'), {
+  ssr: false,
+  loading: () => <div className="h-24 w-24 rounded-full bg-zinc-800 animate-pulse mx-auto" aria-hidden="true" />,
+})
+
+function useGridColumns() {
+  const [cols, setCols] = useState(1)
+
+  useEffect(() => {
+    const update = () => {
+      const w = window.innerWidth
+      setCols(w >= 1024 ? 3 : w >= 640 ? 2 : 1)
+    }
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  return cols
+}
 
 export default function DashboardPage() {
   const { contracts, loading } = useContracts()
   const alertsToday = useTodayAlertCount()
   const lastAlertTimes = useLastAlertTimes()
+  const cols = useGridColumns()
+  const gridRef = useRef<HTMLDivElement>(null)
+  const rowCount = Math.ceil(contracts.length / cols)
+  const rowVirtualizer = useWindowVirtualizer({
+    count: rowCount,
+    estimateSize: () => 180,
+    overscan: 2,
+    scrollMargin: gridRef.current?.offsetTop ?? 0,
+  })
 
   const activeContracts = contracts.filter((c) => c.enabled).length
   const pausedContracts = contracts.length - activeContracts
@@ -53,6 +88,8 @@ export default function DashboardPage() {
           Add Contract
         </Link>
       </div>
+
+      <StorageQuotaBanner />
 
       {/* Stats bar */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -136,6 +173,9 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Network health */}
+      <NetworkHealthTiles />
+
       {/* Contract list */}
       {contracts.length === 0 ? (
         <EmptyState
@@ -151,10 +191,39 @@ export default function DashboardPage() {
           }
         />
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {contracts.map((c) => (
-            <ContractCard key={c.id} contract={c} lastAlertTime={lastAlertTimes[c.contract_id]} />
-          ))}
+        <div ref={gridRef}>
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: '100%',
+              position: 'relative',
+            }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const start = virtualRow.index * cols
+              const rowContracts = contracts.slice(start, start + cols)
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${virtualRow.start - rowVirtualizer.options.scrollMargin}px)`,
+                  }}
+                >
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-4">
+                    {rowContracts.map((c) => (
+                      <ContractCard key={c.id} contract={c} lastAlertTime={lastAlertTimes[c.contract_id]} />
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>

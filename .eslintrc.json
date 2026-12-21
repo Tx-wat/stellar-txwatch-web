@@ -1,3 +1,95 @@
 {
-  "extends": ["next/core-web-vitals", "next/typescript", "prettier"]
+  "extends": ["next/core-web-vitals", "next/typescript", "prettier"],
+  "rules": {
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "localStorage",
+        "message": "Use lib/storage.ts (ADR-0001). Direct localStorage access is restricted to sanctioned storage modules."
+      },
+      {
+        "name": "sessionStorage",
+        "message": "Use lib/storage.ts or a sanctioned storage helper (ADR-0001). Direct sessionStorage access is restricted to sanctioned modules."
+      }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "window",
+        "property": "localStorage",
+        "message": "Use lib/storage.ts (ADR-0001). Direct window.localStorage access is restricted to sanctioned storage modules."
+      },
+      {
+        "object": "window",
+        "property": "sessionStorage",
+        "message": "Use lib/storage.ts or a sanctioned storage helper (ADR-0001). Direct sessionStorage access is restricted to sanctioned modules."
+      },
+      {
+        "object": "window",
+        "property": "freighter",
+        "message": "Use the Freighter wallet adapter/hooks (ADR-0002). Direct window.freighter access is restricted to sanctioned wallet modules."
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "lib/storage.ts",
+        "lib/storageKeys.ts",
+        "lib/storageLogger.ts",
+        "lib/exportStorage.ts",
+        "lib/ruleTemplates.ts",
+        "lib/inMemoryStorageAdapter.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "freighter",
+            "message": "Use the Freighter wallet adapter/hooks (ADR-0002). Direct window.freighter access is restricted to sanctioned wallet modules."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "hooks/useFreighter.ts",
+        "hooks/useFreighterConnection.ts",
+        "hooks/useFreighterStatus.ts",
+        "hooks/useWallet.ts",
+        "components/FreighterConnect.tsx",
+        "components/WalletStatusBadge.tsx"
+      ],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "localStorage",
+            "message": "Use lib/storage.ts (ADR-0001). Direct window.localStorage access is restricted to sanctioned storage modules."
+          },
+          {
+            "object": "window",
+            "property": "sessionStorage",
+            "message": "Use lib/storage.ts or a sanctioned storage helper (ADR-0001). Direct sessionStorage access is restricted to sanctioned modules."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/__tests__/**/*",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "e2e/**/*",
+        "vitest.setup.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
 }
