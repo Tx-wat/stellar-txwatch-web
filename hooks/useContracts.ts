@@ -5,7 +5,6 @@ import { WatchedContract } from '@/types'
 import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { checkContractExists } from '@/lib/stellar'
 import { useStorageAdapter } from '@/lib/useStorageAdapter'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
 import {
   isApiConfigured,
   fetchContractsFromApi,
@@ -93,11 +92,6 @@ export function useContracts() {
 
   useEffect(() => {
     refresh()
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEYS.CONTRACTS || event.key === null) refresh()
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
   }, [refresh])
 
   // Other tabs write to localStorage directly; the storage event only fires

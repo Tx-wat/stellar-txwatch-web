@@ -8,7 +8,8 @@ import {
   MAX_ALERTS_PER_CONTRACT,
   ALERTS_RETENTION_DAYS,
   MAX_NOTES_LENGTH,
-} from './constants'
+  STORAGE_CRITICAL_RATIO,
+} from '@/lib/constants'
 
 const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
 const ALERTS_KEY = STORAGE_KEYS.ALERTS
@@ -156,7 +157,7 @@ function save<T>(key: string, data: T[]): void {
 
   if (key === ALERTS_KEY) {
     const size = getStorageSize()
-    if (size > STORAGE_QUOTA_BYTES * 0.9) {
+    if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
       // Emergency quota trim: keep only MAX_ALERTS_PER_CONTRACT newest per contract
       const alerts = data as AlertPayload[]
       const sorted = [...alerts].sort((a, b) => b.timestamp - a.timestamp)
@@ -173,7 +174,7 @@ function save<T>(key: string, data: T[]): void {
   storage.setItem(key, JSON.stringify(data))
 
   const size = getStorageSize()
-  if (size > STORAGE_QUOTA_BYTES * 0.9) {
+  if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
     // Prune old alerts if still over quota
     pruneOldAlerts()
   }

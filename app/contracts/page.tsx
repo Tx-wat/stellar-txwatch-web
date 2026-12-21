@@ -4,10 +4,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { deleteContracts, saveContract, deleteContract, getTodayAlertCount } from '@/lib/storage'
+import { getContracts, deleteContract, deleteContracts, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
+import {
+  matchesContractStatusFilter,
+  parseContractStatusFilter,
+  type ContractStatusFilter,
+} from '@/lib/contractStatus'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
 import { useAllAlertsFeed, useContractFeed } from '@/hooks/useFeedData'
@@ -106,9 +111,13 @@ export default function ContractsPage() {
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
-  const { data: allAlerts } = useAllAlertsFeed()
-  const severityMix = useMemo(() => selectSeverityMixByContract(allAlerts), [allAlerts])
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes, severityMix)
+  // `?filter=` scopes the list to a registration-status bucket (see lib/contractStatus.ts).
+  const statusFilter: ContractStatusFilter | null = parseContractStatusFilter(searchParams?.get('filter'))
+  const scopedContracts = useMemo(
+    () => (statusFilter ? allContracts.filter((c) => matchesContractStatusFilter(c, statusFilter)) : allContracts),
+    [allContracts, statusFilter]
+  )
+  const list = useContractListState(scopedContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
@@ -351,6 +360,12 @@ export default function ContractsPage() {
 
   return (
     <div className="space-y-6">
+      {statusFilter && (
+        <div className="flex items-center gap-2 text-sm text-zinc-400">
+          <span>Showing: <span className="text-zinc-200">{statusFilter}</span></span>
+          <Link href="/contracts" className="text-indigo-400 hover:text-indigo-300">Clear</Link>
+        </div>
+      )}
       <ContractListToolbar
         search={list.search}
         onSearchChange={list.setSearch}

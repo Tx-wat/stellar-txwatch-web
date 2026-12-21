@@ -35,6 +35,7 @@ import { useAnalytics } from '@/hooks/useAnalytics'
 import { useExplorerPreference } from '@/hooks/useExplorerPreference'
 import { useToastOptional } from '@/components/ToastProvider'
 import { useTimezoneOptional } from '@/components/TimezoneProvider'
+import { useIsOffline } from '@/hooks/useConnectivity'
 import { useContracts } from '@/hooks/useContracts'
 import SyncIndicator from '@/components/SyncIndicator'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -128,6 +129,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const toast = useToastOptional()
   const addToast = toast?.addToast ?? (() => {})
   const timezone = useTimezoneOptional()
+  const offline = useIsOffline()
   const mode = timezone?.mode ?? 'local'
   const toggleMode = timezone?.toggleMode ?? (() => {})
   const tzFormatDate = timezone?.formatDate ?? formatDate
@@ -787,13 +789,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                     <button
                       type="button"
                       onClick={handleTestWebhook}
-                      disabled={testStatus === 'sending'}
+                      disabled={testStatus === 'sending' || offline}
                       className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Send a test payload to this webhook endpoint"
+                      title={offline ? 'Unavailable while offline' : 'Send a test payload to this webhook endpoint'}
                       data-tour-test-webhook
                     >
                       {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
                     </button>
+                    {offline && <span className="text-xs text-zinc-500">Offline — test unavailable</span>}
                     <button
                       type="button"
                       onClick={() => { setEditingWebhook(true); setInlineWebhookUrl(contract.webhook_url); setInlineWebhookError(null) }}

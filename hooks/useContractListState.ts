@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { WatchedContract, Network } from '@/types'
-import type { SeverityMix } from '@/lib/alertSeverity'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 export type ViewMode = 'flat' | 'grouped'
 export type NetworkFilter = 'all' | Network
@@ -15,8 +15,8 @@ export type SortOption =
 
 export const PAGE_SIZE = 12
 
-const SORT_STORAGE_KEY = 'txwatch:contract-list-sort'
-const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc', 'rule-count-desc', 'last-alert', 'severity-mix']
+const SORT_STORAGE_KEY = STORAGE_KEYS.CONTRACT_LIST_SORT
+const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc', 'rule-count-desc', 'last-alert']
 
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).
 function readStoredSort(): SortOption | null {
@@ -238,15 +238,14 @@ export function countByNetwork(contracts: WatchedContract[]): Record<NetworkFilt
   return counts
 }
 
+export const SEARCH_DEBOUNCE_MS = 200
+
 export function useContractListState(
   contracts: WatchedContract[],
   initialSearch = '',
   lastAlertTimes: Record<string, number> = {},
   severityMix: Record<string, SeverityMix> = {}
 ) {
-export const SEARCH_DEBOUNCE_MS = 200
-
-export function useContractListState(contracts: WatchedContract[], initialSearch = '') {
   const [state, dispatch] = useReducer(contractListReducer, initialSearch, createInitialState)
   const [debouncedSearch, setDebouncedSearch] = useState(state.search)
   const [isSearchPending, setIsSearchPending] = useState(false)

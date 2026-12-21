@@ -1,6 +1,7 @@
 import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
 import { getApiKey } from '@/lib/credentialStorage'
 import type { Network, WatchedContract } from '@/types'
+import { reportNetworkFailure, reportNetworkSuccess } from '@/lib/connectivity'
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
 
@@ -40,10 +41,12 @@ export async function apiFetch<T>(
     })
   } catch (err) {
     if (err instanceof TypeError) {
+      reportNetworkFailure()
       throw new Error('Network offline — check your internet connection')
     }
     throw err
   }
+  reportNetworkSuccess()
 
   if (!res.ok) {
     const text = await res.text()
@@ -84,7 +87,7 @@ export async function deleteContractFromApi(id: string): Promise<void> {
  * Pings the txwatch-core health endpoint with the stored API key.
  * Falls back to the root path when /health is not exposed.
  */
-export async function testApiConnection(): Promise<{
+export async function testApiConnection(signal?: AbortSignal): Promise<{
   ok: boolean
   status: number
   message: string
@@ -103,8 +106,8 @@ export async function testApiConnection(): Promise<{
       headers.set(name, value)
     }
 
-    const res = await fetch(`${BASE_URL}/health`, { headers })
-    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers }) : res
+    const res = await fetch(`${BASE_URL}/health`, { headers, signal })
+    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers, signal }) : res
     const ok = target.ok
     return {
       ok,
@@ -116,6 +119,7 @@ export async function testApiConnection(): Promise<{
           : `Server returned ${target.status}`,
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
     return {
       ok: false,
       status: 0,
@@ -292,11 +296,6 @@ export async function fetchTokenDecimals(
   )
 }
 
-export interface TestWebhookResult {
-  status: number
-  ok: boolean
-}
-
 /**
  * Sends a mock alert payload to a webhook URL so users can verify delivery
  * before going live. The fourth argument accepts either a timeout in
@@ -313,12 +312,8 @@ export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,
   network: Network = 'testnet',
-  timeoutOrSignal: number | AbortSignal = 10000,
-  signers?: string[]
+  timeoutOrSignal: number | AbortSignal = 10000
 ): Promise<TestWebhookResult> {
-  signal?: AbortSignal,
-  signers?: string[]
-): Promise<{ status: number; ok: boolean }> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -332,16 +327,22 @@ export async function sendTestWebhook(
       'TEST_HASH_0000000000000000000000000000000000000000000000000000000000000000',
     timestamp: Date.now(),
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
+    ...(signers && signers.length > 0 ? { signers } : {}),
   }
 
-  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  // Callers pass their own AbortSignal; without one, fall back to a timeout
+  // derived from the numeric form of `timeoutOrSignal`.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
-  let requestSignal = signal
+  let requestSignal: AbortSignal | undefined =
+    timeoutOrSignal instanceof AbortSignal ? timeoutOrSignal : undefined
 
   if (!requestSignal) {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), 10000)
+    const ms = typeof timeoutOrSignal === 'number' ? timeoutOrSignal : 10000
+    timeoutId = setTimeout(() => controller.abort(), ms)
     requestSignal = controller.signal
+  } else {
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -351,16 +352,15 @@ export async function sendTestWebhook(
       body: JSON.stringify(payload),
       signal: requestSignal,
     })
-    if (!res.ok) {
-      throw new Error(`Webhook returned ${res.status}`)
-    }
-    return { status: res.status, ok: res.ok }
     let bodyPreview = ''
     try {
       const text = await res.text()
       bodyPreview = text.slice(0, 200)
     } catch {
       bodyPreview = ''
+    }
+    if (!res.ok) {
+      throw new Error(`Webhook returned ${res.status}`)
     }
     return { status: res.status, ok: res.ok, bodyPreview }
   } catch (error) {
@@ -373,5 +373,29 @@ export async function sendTestWebhook(
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId)
     }
+  }
+}
+
+/** Result of reading response headers from the app's own origin (issue #846). */
+export type AppHeaderProbeResult =
+  | { ok: true; status: number; headers: Record<string, string> }
+  | { ok: false; message: string }
+
+/**
+ * Fetches the app's own page and returns its response headers with lowercase
+ * names. Used by the readiness panel to check security headers and CSP. The
+ * body is discarded.
+ */
+export async function probeAppHeaders(url: string): Promise<AppHeaderProbeResult> {
+  try {
+    const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+    const headers: Record<string, string> = {}
+    res.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value
+    })
+    res.body?.cancel().catch(() => undefined)
+    return { ok: true, status: res.status, headers }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Probe failed' }
   }
 }
