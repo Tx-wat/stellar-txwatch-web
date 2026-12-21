@@ -1,10 +1,6 @@
 import { HORIZON_URLS, SOROBAN_RPC_URLS, isValidUrl } from '@/lib/stellar'
 import { getApiKey } from '@/lib/storage'
 import type { Network, WatchedContract } from '@/types'
-import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
-import { env } from '@/lib/env'
-import { getApiKey } from '@/lib/storage'
-import type { Network } from '@/types'
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
 
@@ -303,30 +299,26 @@ export async function fetchTokenDecimals(
 export interface TestWebhookResult {
   status: number
   ok: boolean
-}
-
-/**
- * Sends a mock alert payload to a webhook URL so users can verify delivery
- * before going live. The fourth argument accepts either a timeout in
- * milliseconds or an AbortSignal supplied by the caller.
- */
-export interface TestWebhookResult {
-  status: number
-  ok: boolean
   /** First 200 chars of the response body, for display purposes. */
   bodyPreview: string
 }
 
+/** How long a test webhook may take before it is reported as timed out. */
+const TEST_WEBHOOK_TIMEOUT_MS = 10000
+
+/**
+ * Sends a mock alert payload to a webhook URL so users can verify delivery
+ * before going live. Resolves with the HTTP status for any response, including
+ * non-2xx (check `ok`). Rejects only when no response arrives (timeout or
+ * network error). The fourth argument accepts either a timeout in milliseconds
+ * or an AbortSignal supplied by the caller.
+ */
 export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,
   network: Network = 'testnet',
-  timeoutOrSignal: number | AbortSignal = 10000,
-  signers?: string[]
+  timeoutOrSignal: number | AbortSignal = TEST_WEBHOOK_TIMEOUT_MS
 ): Promise<TestWebhookResult> {
-  signal?: AbortSignal,
-  signers?: string[]
-): Promise<{ status: number; ok: boolean }> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -342,14 +334,14 @@ export async function sendTestWebhook(
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
   }
 
-  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
-  let requestSignal = signal
-
-  if (!requestSignal) {
+  let requestSignal: AbortSignal
+  if (typeof timeoutOrSignal === 'number') {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), 10000)
+    timeoutId = setTimeout(() => controller.abort(), timeoutOrSignal)
     requestSignal = controller.signal
+  } else {
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -359,10 +351,6 @@ export async function sendTestWebhook(
       body: JSON.stringify(payload),
       signal: requestSignal,
     })
-    if (!res.ok) {
-      throw new Error(`Webhook returned ${res.status}`)
-    }
-    return { status: res.status, ok: res.ok }
     let bodyPreview = ''
     try {
       const text = await res.text()

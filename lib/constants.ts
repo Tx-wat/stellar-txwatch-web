@@ -12,3 +12,5 @@ export const ENDPOINT_HEALTH_STALE_MS = 60 * 60 * 1000
 export const STORAGE_WARNING_RATIO = 0.75
 /** Storage usage ratio at which the quota banner escalates to critical. */
 export const STORAGE_CRITICAL_RATIO = 0.9
+/** Max webhook test outcomes kept per contract in the test history panel. */
+export const MAX_WEBHOOK_TEST_OUTCOMES = 10

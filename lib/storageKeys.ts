@@ -31,6 +31,8 @@ export const STORAGE_KEYS = {
   RECENTLY_VIEWED: 'txwatch_recently_viewed',
   /** localStorage — capped log of RPC endpoint probe outcomes per network */
   ENDPOINT_HEALTH: 'txwatch_endpoint_health',
+  /** localStorage — capped webhook test outcomes per contract (secret-free) */
+  WEBHOOK_TEST_HISTORY: 'txwatch_webhook_test_history',
   /** localStorage — last storage quota band the user dismissed ('warning' | 'critical') */
   STORAGE_BANNER_DISMISSED: 'txwatch_storage_banner_dismissed',
 } as const
