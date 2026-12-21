@@ -11,7 +11,7 @@ interface AlertRuleBadgeProps {
   name?: string
 }
 
-const styles: Record<AlertRuleType, string> = {
+export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   LargeTransfer: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
   AdminFunctionCalled: 'bg-red-500/20 text-red-400 border-red-500/30',
   AnyTransaction: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
@@ -25,7 +25,7 @@ const styles: Record<AlertRuleType, string> = {
   LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
 }
 
-const labels: Record<AlertRuleType, string> = {
+export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   LargeTransfer: 'Large Transfer',
   AdminFunctionCalled: 'Admin Function',
   AnyTransaction: 'Any Transaction',
@@ -71,13 +71,13 @@ export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProp
         tabIndex={0}
         role="img"
         aria-describedby={tooltipId}
-        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${styles[type]}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${ALERT_RULE_BADGE_STYLES[type]}`}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
         onFocus={() => setShowTooltip(true)}
         onBlur={() => setShowTooltip(false)}
       >
-        {labels[type]}
+        {ALERT_RULE_BADGE_LABELS[type]}
       </span>
       {showTooltip && (
         <div
