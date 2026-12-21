@@ -57,6 +57,14 @@ import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
 import ClearHistoryModal from '@/components/ClearHistoryModal'
 import WebhookTestHistoryPanel from '@/components/WebhookTestHistoryPanel'
+import AlertChipBar from '@/components/AlertChipBar'
+import {
+  deriveAlertChips,
+  filterAlertsByChip,
+  parseChipKey,
+  chipKey,
+  type AlertChip,
+} from '@/lib/alertChips'
 import {
   getWebhookTestHistory,
   recordWebhookTestOutcome,
@@ -279,11 +287,40 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     recordView(params.id)
   }, [params.id, recordView])
 
+  // Single active quick-filter chip, kept in the URL query so it survives navigation (#823)
+  const [alertChip, setAlertChip] = useState<AlertChip | null>(null)
+
+  useEffect(() => {
+    setAlertChip(parseChipKey(new URLSearchParams(window.location.search).get('chip')))
+  }, [])
+
+  const alertChips = useMemo(
+    () => (contract ? deriveAlertChips(contract.rules, alerts) : []),
+    [contract, alerts]
+  )
+
+  // A chip only applies while the contract still offers it
+  const activeAlertChip = useMemo(
+    () =>
+      alertChip && alertChips.some((c) => chipKey(c) === chipKey(alertChip)) ? alertChip : null,
+    [alertChip, alertChips]
+  )
+
+  function selectAlertChip(chip: AlertChip | null) {
+    setAlertChip(chip)
+    const url = new URL(window.location.href)
+    if (chip) url.searchParams.set('chip', chipKey(chip))
+    else url.searchParams.delete('chip')
+    window.history.replaceState(null, '', url.toString())
+  }
+
   const filteredAlerts = useMemo(() => {
-    if (!searchHash) return alerts
+    // Chip and hash search combine: an alert must satisfy both
+    const byChip = filterAlertsByChip(alerts, activeAlertChip)
+    if (!searchHash) return byChip
     const searchLower = searchHash.toLowerCase()
-    return alerts.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash])
+    return byChip.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, activeAlertChip])
 
   useEffect(() => {
     if (!contract) return
@@ -1115,6 +1152,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
           </div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
+          <AlertChipBar chips={alertChips} active={activeAlertChip} onSelect={selectAlertChip} />
           <WebhookLog alerts={filteredAlerts} network={contract.network} />
         </div>
       </div>
