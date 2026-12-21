@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { getStorage } from '@/lib/storage'
 
 /** The snapshot file format version. Increment when the schema changes. */
 const SNAPSHOT_VERSION = 1 as const
@@ -51,11 +52,12 @@ function normalizeContract(contract: StoredContractExport): StoredContractExport
 
 function readContractsFromStorage(storageKey: string): StoredContractExport[] {
   try {
-    const raw = localStorage.getItem(storageKey)
+    const storage = getStorage()
+    const raw = storage?.getItem(storageKey)
     if (!raw) return []
     return JSON.parse(raw) as StoredContractExport[]
   } catch {
-    console.warn(`[exportStorage] Could not read key "${storageKey}" from localStorage`)
+    console.warn(`[exportStorage] Could not read key "${storageKey}" from storage`)
     return []
   }
 }
@@ -166,14 +168,16 @@ export function validateSnapshotContracts(snapshot: ContractExportSnapshot): str
 }
 
 /**
- * Restore a snapshot by writing all contracts back to localStorage.
+ * Restore a snapshot by writing all contracts back to local storage.
  * Overwrites any existing contracts data.
  */
 export function restoreContractSnapshot(
   snapshot: ContractExportSnapshot,
   storageKey: string = STORAGE_KEYS.CONTRACTS,
 ): void {
-  localStorage.setItem(storageKey, JSON.stringify(snapshot.contracts))
+  const storage = getStorage()
+  if (!storage) throw new Error('Storage is not available')
+  storage.setItem(storageKey, JSON.stringify(snapshot.contracts))
 }
 
 /** Encrypted export envelope — the file format produced when a password is supplied. */

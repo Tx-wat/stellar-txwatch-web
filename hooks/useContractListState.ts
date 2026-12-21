@@ -13,6 +13,7 @@ const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).
 function readStoredSort(): SortOption | null {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     const value = window.localStorage.getItem(SORT_STORAGE_KEY)
     return SORT_OPTIONS.find((option) => option === value) ?? null
   } catch {
@@ -22,6 +23,7 @@ function readStoredSort(): SortOption | null {
 
 function writeStoredSort(sortBy: SortOption): void {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     window.localStorage.setItem(SORT_STORAGE_KEY, sortBy)
   } catch {
     // The sort still applies for this session.

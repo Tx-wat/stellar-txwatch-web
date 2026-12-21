@@ -480,9 +480,6 @@ export default function NewContractPage() {
   }
 
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter?.getNetwork) return
-    try {
-      const walletNetwork = await window.freighter.getNetwork()
     try {
       const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
@@ -491,7 +488,7 @@ export default function NewContractPage() {
         futurenet: 'FUTURENET',
       }
       const expectedNetwork = networkMap[selectedNetwork]
-      if (walletNetwork !== expectedNetwork) {
+      if (walletNetwork && walletNetwork !== expectedNetwork) {
         setNetworkWarning(
           `Your wallet is on ${walletNetwork}, but this contract is on ${selectedNetwork.toUpperCase()}`
         )
