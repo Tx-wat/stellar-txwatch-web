@@ -47,6 +47,24 @@ chore: update deps
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please): commits on `main` are collected into a release PR that bumps the version and updates `CHANGELOG.md`. Merging it tags the release, publishes GitHub release notes and pushes the Docker image to GHCR. `feat` bumps the minor version, `fix` the patch, and a `!` / `BREAKING CHANGE:` footer the major (the minor while still on `0.x`).
 
+## Adding a sanctioned convention exception
+
+The conventions suite (`__tests__/conventions/`) fails CI when code breaks a repository convention:
+
+| Rule | Requirement |
+|------|-------------|
+| `storage-key-literal` | Storage keys come from `STORAGE_KEYS` in `lib/storageKeys.ts`, never from string literals. |
+| `secret-literal` | Fixtures, tests, examples and docs do not contain high-entropy values in secret-named fields. |
+| `direct-fetch` | App code calls the backend through `apiFetch` in `lib/api.ts`, not a bare `fetch()`. |
+
+The failure message names the file and line. Fix the violation first. Only if it is genuinely needed, add an exception:
+
+1. Add an entry to `EXCEPTIONS` in `__tests__/conventions/allowlist.ts`, with `file`, `rule` and a `reason` that explains why the exception is needed.
+2. Keep one entry per file and rule. It covers every match in that file, so keep the list short.
+3. Remove the entry once the violation is fixed. The suite fails on stale entries, so the list cannot drift.
+
+Exceptions need review in the PR. Say why the convention cannot apply.
+
 ## TypeScript types
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.

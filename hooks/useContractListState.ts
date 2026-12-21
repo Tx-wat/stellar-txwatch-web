@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { WatchedContract, Network } from '@/types'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 export type ViewMode = 'flat' | 'grouped'
 export type NetworkFilter = 'all' | Network
@@ -7,7 +8,7 @@ export type SortOption = 'newest' | 'oldest' | 'label-asc' | 'label-desc' | 'rul
 
 export const PAGE_SIZE = 12
 
-const SORT_STORAGE_KEY = 'txwatch:contract-list-sort'
+const SORT_STORAGE_KEY = STORAGE_KEYS.CONTRACT_LIST_SORT
 const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc', 'rule-count-desc', 'last-alert']
 
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).

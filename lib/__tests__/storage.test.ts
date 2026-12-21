@@ -486,7 +486,7 @@ describe('addAlert alias', () => {
 
 
 describe('migrateToV2 — runs only once', () => {
-  const VERSION_KEY = 'txwatch_storage_version';
+  const VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION;
 
   beforeEach(() => {
     localStorageMock.clear();
@@ -523,9 +523,9 @@ describe('migrateToV2 — runs only once', () => {
       created_at: 0,
       updated_at: 0,
     };
-    localStorageMock.setItem('txwatch_contracts', JSON.stringify([contract]));
+    localStorageMock.setItem(STORAGE_KEYS.CONTRACTS, JSON.stringify([contract]));
     migrateToV2();
-    const stored = JSON.parse(localStorageMock.getItem('txwatch_contracts') ?? '[]');
+    const stored = JSON.parse(localStorageMock.getItem(STORAGE_KEYS.CONTRACTS) ?? '[]');
     // Rules must remain unchanged — no asset or threshold field added
     expect(stored[0].rules[0].asset).toBeUndefined();
     expect(stored[0].rules[0].threshold).toBeUndefined();
