@@ -99,6 +99,13 @@ Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs
 
 If your change introduces or reverses an architectural decision, add a new ADR from [`docs/adr/template.md`](./docs/adr/template.md) in the same PR.
 
+## Repository hygiene
+
+- Do not commit local tool settings (for example `.claude/settings.local.json`), session scratch files, or one-off helper scripts.
+- Do not commit build caches or generated artifacts such as `*.tsbuildinfo`; they are regenerated locally and in CI.
+- Keep PR descriptions, notes, and temporary scripts out of the repository. Use the PR body or an issue comment instead.
+- If you generate a local artifact that should never be tracked, add a matching ignore rule in `.gitignore` as part of the same change.
+
 ## Pull requests
 
 - Keep PRs focused - one feature or fix per PR

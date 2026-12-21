@@ -41,7 +41,6 @@ import AlertRuleBadge from '@/components/AlertRuleBadge'
 import CopyButton from '@/components/CopyButton'
 import Button from '@/components/ui/Button'
 import WebhookLog from '@/components/WebhookLog'
-import AlertHeatmap from '@/components/AlertHeatmap'
 import ContractHeader from '@/components/ContractHeader'
 import ContractExpiryBanner from '@/components/ContractExpiryBanner'
 import { fetchContractInstance, fetchLatestLedger } from '@/lib/api'
@@ -56,6 +55,11 @@ import TagsEditor from '@/components/TagsEditor'
 import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
 import ClearHistoryModal from '@/components/ClearHistoryModal'
+
+const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
+  ssr: false,
+  loading: () => <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 import ContractDetailLoading from './loading'
 
 const LEDGERS_PER_DAY = 17280
