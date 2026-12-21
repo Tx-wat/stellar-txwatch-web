@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { WatchedContract, AlertPayload, AlertRule, Network } from '@/types'
+import { WatchedContract, AlertPayload, AlertRule, Network, ContractTag } from '@/types'
 import {
   getContract,
   deleteContract,
@@ -11,6 +11,7 @@ import {
   restoreContract,
   addAlert,
 } from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import {
   truncateId,
   explorerContractUrl,
@@ -41,7 +42,6 @@ import AlertRuleBadge from '@/components/AlertRuleBadge'
 import CopyButton from '@/components/CopyButton'
 import Button from '@/components/ui/Button'
 import WebhookLog from '@/components/WebhookLog'
-import AlertHeatmap from '@/components/AlertHeatmap'
 import ContractHeader from '@/components/ContractHeader'
 import ContractExpiryBanner from '@/components/ContractExpiryBanner'
 import { fetchContractInstance, fetchLatestLedger } from '@/lib/api'
@@ -51,9 +51,16 @@ import ActiveRulesList from '@/components/ActiveRulesList'
 import EditDetailsModal from '@/components/EditDetailsModal'
 import MetadataSection from '@/components/MetadataSection'
 import { MAX_NOTES_LENGTH } from '@/lib/constants'
+import { normalizeTags, readStoredTags, validateTags } from '@/lib/tags'
+import TagsEditor from '@/components/TagsEditor'
 import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
 import ClearHistoryModal from '@/components/ClearHistoryModal'
+
+const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
+  ssr: false,
+  loading: () => <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 import ContractDetailLoading from './loading'
 
 const LEDGERS_PER_DAY = 17280
@@ -189,6 +196,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [editedFallbackWebhookUrl, setEditedFallbackWebhookUrl] = useState('')
   const [editedWebhookSecret, setEditedWebhookSecret] = useState('')
   const [editedNotes, setEditedNotes] = useState('')
+  const [editedTags, setEditedTags] = useState<ContractTag[]>([])
+  const [tagsAttempted, setTagsAttempted] = useState(false)
   const [showWebhookSecret, setShowWebhookSecret] = useState(false)
   const [secretVisible, setSecretVisible] = useState(false)
   const [metadataError, setMetadataError] = useState<string | null>(null)
@@ -260,11 +269,23 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     recordView(params.id)
   }, [params.id, recordView])
 
+  const [snoozeTick, setSnoozeTick] = useState(0)
+  useEffect(() => {
+    return onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+  }, [])
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
+  }, [])
+
   const filteredAlerts = useMemo(() => {
-    if (!searchHash) return alerts
+    void snoozeTick
+    const now = Date.now()
+    const visible = alerts.filter((a) => !isAlertSnoozed(a, now))
+    if (!searchHash) return visible
     const searchLower = searchHash.toLowerCase()
-    return alerts.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash])
+    return visible.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, snoozeTick])
 
   useEffect(() => {
     if (!contract) return
@@ -492,6 +513,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     setEditedFallbackWebhookUrl(contract!.fallback_webhook_url ?? '')
     setEditedWebhookSecret(contract!.webhook_secret || '')
     setEditedNotes(contract!.notes ?? '')
+    setEditedTags(readStoredTags(contract!.tags))
+    setTagsAttempted(false)
     setShowWebhookSecret(false)
     setMetadataError(null)
     setShowEditMetadata(true)
@@ -529,6 +552,13 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       return
     }
 
+    setTagsAttempted(true)
+    if (validateTags(editedTags).length > 0) {
+      setMetadataError('Fix the highlighted tags before saving')
+      return
+    }
+    const normalizedTags = normalizeTags(editedTags)
+
     // Save changes
     const updated: WatchedContract = {
       ...contract!,
@@ -537,6 +567,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       fallback_webhook_url: trimmedFallbackUrl || undefined,
       webhook_secret: editedWebhookSecret.trim() || undefined,
       notes: editedNotes.trim() || undefined,
+      tags: normalizedTags.length > 0 ? normalizedTags : undefined,
       updated_at: Date.now(),
     }
     saveContract(updated)
@@ -552,7 +583,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       editedWebhookUrl !== contract?.webhook_url ||
       editedFallbackWebhookUrl !== (contract?.fallback_webhook_url ?? '') ||
       editedWebhookSecret !== (contract?.webhook_secret || '') ||
-      editedNotes !== (contract?.notes ?? '')
+      editedNotes !== (contract?.notes ?? '') ||
+      JSON.stringify(editedTags) !== JSON.stringify(contract?.tags ?? [])
     )
   }
 
@@ -988,8 +1020,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       >
       {/* Active Rules */}
       <div>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-lg font-semibold text-zinc-100">Active Rules</h2>
+        <div className="flex items-center justify-end gap-2 mb-3">
           {contract.rules.length > 0 && (
             <button
               type="button"
@@ -1000,23 +1031,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
             </button>
           )}
         </div>
-        {contract.rules.length === 0 ? (
-          <p className="text-sm text-zinc-500">No rules configured.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {contract.rules.map((rule, i) => (
-              <div key={i} className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2">
-                <AlertRuleBadge type={rule.type} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ActiveRulesList rules={contract.rules} contractId={contract.contract_id} />
       </div>
 
       {/* Activity Heatmap */}
@@ -1261,6 +1276,16 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                 <p className="text-xs text-zinc-500 mt-1">
                   Free-text notes shown on this page. Up to {MAX_NOTES_LENGTH} characters.
                 </p>
+              </div>
+
+              {/* Tags field */}
+              <div>
+                <p className="block text-sm font-medium text-zinc-300 mb-2">Tags (Optional)</p>
+                <TagsEditor
+                  tags={editedTags}
+                  onChange={(next) => { setEditedTags(next); setMetadataError(null) }}
+                  errors={tagsAttempted ? validateTags(editedTags) : []}
+                />
               </div>
             </div>
 

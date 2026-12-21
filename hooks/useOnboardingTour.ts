@@ -39,6 +39,7 @@ export function useOnboardingTour() {
 
   useEffect(() => {
     setMounted(true)
+    // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route onboarding flag through storage helper
     const completed = localStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETED)
     setIsCompleted(!!completed)
     setShowTour(!completed)

@@ -2,8 +2,8 @@
 
 Guide for running and writing tests in `stellar-txwatch-web`.
 
-The project uses [Vitest](https://vitest.dev/) for unit and component tests. Playwright is planned for
-end-to-end tests (see [E2E tests](#e2e-tests-playwright) below).
+The project uses [Vitest](https://vitest.dev/) for unit, component and accessibility tests, and
+[Playwright](https://playwright.dev/) for end-to-end tests.
 
 ## Requirements
 
@@ -14,45 +14,77 @@ end-to-end tests (see [E2E tests](#e2e-tests-playwright) below).
 npm install
 ```
 
+For end-to-end tests, install the Playwright browsers once:
+
+```bash
+npx playwright install chromium
+```
+
 ## Running tests
 
 | Command | What it does |
 |---|---|
-| `npm test` | Runs the whole suite once and exits (`vitest --run`) |
-| `npm run test:watch` | Watch mode — re-runs affected files on change (`vitest`) |
-| `npx vitest run lib/__tests__/storage.test.ts` | Runs a single test file |
-| `npx vitest run -t "deleteContract"` | Runs only the tests whose name matches |
-| `npx vitest run --coverage` | Coverage report (requires `npm i -D @vitest/coverage-v8`) |
+| `npm test` | Runs the whole Vitest suite once and exits (`vitest --run`). This is what CI runs. |
+| `npm run test:watch` | Watch mode, re-runs affected files on change (`vitest`) |
+| `npm run test:e2e` | Runs the Playwright suite (starts `npm run dev` on port 3000 if needed) |
 
-`npm test` is the command CI should use — it never watches.
+### Scoped runs
+
+Use these while iterating. Each one only runs the tests you name.
+
+| Goal | Command |
+|---|---|
+| One Vitest file | `npx vitest run lib/__tests__/storage.test.ts` |
+| One folder of Vitest files | `npx vitest run lib/__tests__` or `npx vitest run __tests__/accessibility` |
+| Tests whose name matches | `npx vitest run -t "deleteContract"` |
+| Matching file name fragment | `npx vitest run contractSort` |
+| One Playwright spec | `npx playwright test e2e/smoke.spec.ts` |
+| Playwright tests matching a title | `npx playwright test --grep "deletion workflow"` |
+| Coverage report | `npx vitest run --coverage` (requires `npm i -D @vitest/coverage-v8`) |
+
+`npm test` is the command CI should use. It never watches.
+
+## Suite inventory
+
+| Category | Location | Environment | Scoped command |
+|---|---|---|---|
+| Unit tests for `lib/` | `lib/__tests__/*.test.ts` | node/jsdom (default jsdom) | `npx vitest run lib/__tests__` |
+| Component tests | `__tests__/*.test.tsx`, `__tests__/*.test.ts` | jsdom | `npx vitest run __tests__` |
+| Accessibility route and component sweeps (axe) | `__tests__/accessibility/*.test.tsx` | jsdom | `npx vitest run __tests__/accessibility` |
+| End-to-end (Playwright) | `e2e/*.spec.ts` | real browser | `npx playwright test e2e/<file>` |
+
+Current E2E specs:
+
+| Spec | Covers | Scoped command |
+|---|---|---|
+| `e2e/smoke.spec.ts` | Home page loads | `npx playwright test e2e/smoke.spec.ts` |
+| `e2e/add-contract.spec.ts` | Add-contract form, happy path and validation errors | `npx playwright test e2e/add-contract.spec.ts` |
+| `e2e/delete-contract.spec.ts` | Delete confirmation modal and cleanup | `npx playwright test e2e/delete-contract.spec.ts` |
+
+Notes on what is **not** in the default run:
+
+- `lib/__tests__/lastAlertTimes.bench.ts` is a benchmark file, not a test file. `npm test` does not run it.
+- There is no ingestion test suite yet. New suites for ingestion or route sweeps should be added with
+  the conventions below and listed in this table.
 
 ## Test configuration
 
-All configuration lives in `vitest.config.ts`:
+Vitest is configured in `vitest.config.ts`:
 
-```ts
-export default defineConfig({
-  test: {
-    environment: 'node',   // no DOM by default
-    globals: true,         // describe / it / expect are global
-  },
-  resolve: {
-    alias: { '@': path.resolve(__dirname, '.') },
-  },
-})
-```
+- `environment: 'jsdom'`: a DOM is available by default, so `window` and `localStorage` exist.
+- `globals: true`: `describe`, `it` and `expect` are global, but explicit imports are still preferred.
+- `setupFiles: ['./vitest.setup.ts']`: loads `@testing-library/jest-dom` matchers.
+- `exclude`: `e2e/**`, `node_modules/**`, `dist/**`, `.next/**`. Playwright specs never run under Vitest.
+- `@/` resolves to the repo root, so imports look like `@/lib/api`.
 
-Two consequences:
-
-- `@/lib/...` resolves to the repo root, so imports look like `@/lib/api`.
-- The default environment is **node**, so `window` and `localStorage` do not exist. Tests that need
-  them must create them (see [Mocking localStorage](#mocking-localstorage) and
-  [Mocking `window.freighter`](#mocking-windowfreighter)).
+Playwright is configured in `playwright.config.ts`: tests live in `./e2e`, the base URL is
+`http://localhost:3000`, and the dev server is started with `npm run dev`.
 
 ## Where to add new tests
 
 Tests are **never** co-located next to the source file. They always live in a `__tests__/` directory:
 `lib/__tests__/` for the code in `lib/`, and the repo-root `__tests__/` for components and pages.
+Accessibility tests go in `__tests__/accessibility/`. E2E specs go in `e2e/`.
 
 | Code under test | Test location | File naming |
 |---|---|---|
@@ -68,14 +100,27 @@ Rules of thumb:
 - Import the module under test with a relative path when the test sits in the same folder
   (`import { saveContract } from '../storage'`), and with the `@/` alias otherwise
   (`import { apiFetch } from '@/lib/api'`).
-- Prefer explicit imports from `vitest` (`import { describe, it, expect } from 'vitest'`) — it keeps the
-  file readable even though `globals: true` is on.
+- Prefer explicit imports from `vitest` (`import { describe, it, expect } from 'vitest'`).
 - One behaviour per `it()`. Name the test after the behaviour, not the function
   (`it('returns empty array when no contracts are saved')`).
 
+## Fixtures
+
+There are no shared fixture modules yet. The convention in use is:
+
+- Declare fixtures inline at the top of the test file, with a descriptive name ending in `Fixture`
+  (for example `contractsFixture` and `alertsFixture` in `__tests__/CompareContractsPage.test.tsx`).
+- Keep each fixture typed with the real type from `types/index.ts`, so drift from the Rust core shows
+  up as a type error.
+- Build per-test variations with a spread (`{ ...contractsFixture[0], label: 'Other' }`), not by
+  mutating shared objects.
+
+If a fixture is needed by more than one file, move it to a shared module and update this section in the
+same PR.
+
 ## Unit tests
 
-Unit tests cover the pure logic in `lib/` and run in the node environment with no setup:
+Unit tests cover the pure logic in `lib/`:
 
 ```ts
 import { describe, it, expect } from 'vitest'
@@ -90,8 +135,8 @@ describe('formatAmount', () => {
 
 ## Mocking localStorage
 
-`lib/storage.ts` reads and writes `localStorage`. In the node environment it is not available, so
-tests must install a mock before importing the module under test.
+`lib/storage.ts` reads and writes `localStorage`. Some `lib/` tests run where it is not provided, so
+they install a mock before importing the module under test.
 
 The mock **must** expose `length` and `key(i)`: `lib/storage.ts` uses them to measure the used quota
 (`getStorageSize()`), and without them the quota checks silently do nothing.
@@ -99,7 +144,7 @@ The mock **must** expose `length` and `key(i)`: `lib/storage.ts` uses them to me
 ```ts
 import { describe, it, expect, beforeEach } from 'vitest'
 
-// Minimal localStorage mock for the node environment
+// Minimal localStorage mock
 const store: Record<string, string> = {}
 const localStorageMock = {
   getItem: (key: string) => store[key] ?? null,
@@ -115,15 +160,11 @@ beforeEach(() => localStorageMock.clear())
 ```
 
 The same pattern is used in `lib/__tests__/storage.test.ts` and `lib/__tests__/dashboard.test.ts`.
-`dashboard.test.ts` additionally sets `globalThis.window = globalThis` because some helpers read
-`window.localStorage`.
 
 ## Mocking `window.freighter`
 
 Freighter is a browser extension, so `window.freighter` only exists when the extension is installed.
-Wallet-gated code must therefore be tested with a stubbed extension object.
-
-In a DOM environment (jsdom) assign the stub to `window` and remove it afterwards:
+Wallet-gated code must therefore be tested with a stubbed extension object:
 
 ```ts
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -150,38 +191,17 @@ To simulate a user rejecting the request, make the promise reject:
 getPublicKey: vi.fn().mockRejectedValue(new Error('User rejected'))
 ```
 
-In the node environment there is no `window` — define one first, then attach the stub to it:
-
-```ts
-Object.defineProperty(globalThis, 'window', { value: globalThis, writable: true })
-;(globalThis as unknown as { freighter: unknown }).freighter = { ... }
-```
-
 > **Note**
-> Vitest exposes the mock API as `vi.*`, not `jest.*`. Some older test files in the repo still call
-> `jest.fn()` / `jest.clearAllMocks()`; that global does not exist under Vitest. Use `vi.fn()`,
-> `vi.clearAllMocks()` and `vi.spyOn()` in new tests.
+> Vitest exposes the mock API as `vi.*`. `setupFiles` also aliases the legacy `jest` global to `vi` for
+> older suites, but new tests should use `vi.fn()`, `vi.clearAllMocks()` and `vi.spyOn()`.
 
 ## Component tests
 
-Component tests live in the root `__tests__/` folder and use `@testing-library/react`.
-
-Two things are still missing before the component suite can run, both tracked in
-[#302](https://github.com/Tx-wat/stellar-txwatch-web/issues/302):
-
-1. `@testing-library/react`, `@testing-library/user-event` and `@testing-library/jest-dom` are not
-   listed in `devDependencies` yet.
-2. Vitest runs in the `node` environment, so there is no DOM. Install `jsdom` and opt a file into it
-   with a pragma at the top of the test file:
-
-```ts
-// @vitest-environment jsdom
-```
-
-Once that is in place, a component test looks like this:
+Component tests live in the root `__tests__/` folder and use `@testing-library/react`. They run under
+jsdom by default, so no pragma is needed. A `// @vitest-environment jsdom` pragma is still harmless and
+is used in the accessibility suites for clarity.
 
 ```tsx
-// @vitest-environment jsdom
 import { render, screen } from '@testing-library/react'
 import ContractCard from '@/components/ContractCard'
 
@@ -193,32 +213,22 @@ describe('ContractCard', () => {
 })
 ```
 
+## Accessibility tests
+
+Accessibility suites in `__tests__/accessibility/` use `vitest-axe` to run axe against rendered output.
+Add a new route or component to that folder when its markup changes in a way that could affect
+keyboard, label or contrast behaviour.
+
 ## E2E tests (Playwright)
 
-Playwright is not set up yet. The infrastructure is tracked in
-[#303](https://github.com/Tx-wat/stellar-txwatch-web/issues/303) and the first suite (add-contract form)
-in [#279](https://github.com/Tx-wat/stellar-txwatch-web/issues/279).
-
-When it lands, the expected layout is:
+E2E specs live in `e2e/` and run against the dev server:
 
 ```
 e2e/
-  add-contract.spec.ts        # E2E specs
+  smoke.spec.ts               # Home page loads
+  add-contract.spec.ts        # Add-contract form
+  delete-contract.spec.ts     # Delete confirmation modal
 playwright.config.ts          # browser + webServer config
-```
-
-`playwright.config.ts` should start the dev server automatically and point the tests at it:
-
-```ts
-export default defineConfig({
-  testDir: './e2e',
-  use: { baseURL: 'http://localhost:3000' },
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:3000',
-    reuseExistingServer: !process.env.CI,
-  },
-})
 ```
 
 The Freighter extension is not available in a test browser, so the wallet must be stubbed before the
@@ -252,14 +262,22 @@ global.fetch = vi.fn().mockResolvedValue({
 
 ## CI
 
-The current workflow (`.github/workflows/`) runs lint, type-check and build. Running `npm test` on
-every pull request is tracked in
-[#305](https://github.com/Tx-wat/stellar-txwatch-web/issues/305).
+`.github/workflows/test.yml` runs `npm test` on every push and pull request. `.github/workflows/ci.yml`
+runs lint, type-check and build, plus a bundle-size check on pull requests.
+
+## Type-checking tests
+
+`tsconfig.json` excludes `**/__tests__/**`, `*.test.ts` and `*.test.tsx`, so `npx tsc --noEmit` does
+**not** type-check test files. Vitest strips types when it runs and does not report type errors, so only
+your editor flags them. There is no separate test type-check script yet.
 
 ## Before opening a pull request
 
 ```bash
-npm test          # the whole suite must pass
-npx tsc --noEmit  # type-check (tests are TypeScript too)
+npm test          # the whole Vitest suite must pass
+npx tsc --noEmit  # type-check the application code
 npm run lint      # zero lint errors
 ```
+
+If your change touches a user flow covered by `e2e/`, also run the matching spec with
+`npx playwright test <file>`.
