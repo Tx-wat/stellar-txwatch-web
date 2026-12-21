@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Production readiness panel on the Settings page checks env validity, security headers, CSP, Sentry, budgets, storage and backend credentials.
 - Amount and date formatters accept an optional locale and time zone; see docs/FORMATTING.md.
 - Onboarding tour now covers the dashboard, alerts feed, contract form, compare page and settings, and moves between pages as you step through it.
 - Next.js 14 App Router dashboard with responsive navigation and dark mode support.
