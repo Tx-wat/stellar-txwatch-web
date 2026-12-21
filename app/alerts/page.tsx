@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef, type KeyboardEvent, type FocusEvent } from 'react'
+import { getNextFeedIndex, findFeedIndexByKey } from '@/lib/feedNavigation'
 import Link from 'next/link'
 import { useContracts } from '@/hooks/useContracts'
 import { getAllAlerts, onAlertsChange } from '@/lib/storage'
@@ -122,6 +123,53 @@ export default function GlobalAlertsPage() {
   const contractOptions = useMemo(() => {
     return ['all', ...Object.keys(lastAlertTimes)]
   }, [lastAlertTimes])
+
+  // Keyboard traversal for feed rows (#834). Rows keep a stable key, so focus can
+  // follow the same alert when live updates insert or reorder entries.
+  const feedRef = useRef<HTMLDivElement>(null)
+  const focusedRowKeyRef = useRef<string | null>(null)
+  const feedHasFocusRef = useRef(false)
+  const feedRowKeys = useMemo(() => filteredAlerts.map(alertRowKey), [filteredAlerts])
+
+  useEffect(() => {
+    const feed = feedRef.current
+    if (!feed || !feedHasFocusRef.current || feed.contains(document.activeElement)) return
+    if (findFeedIndexByKey(feedRowKeys, focusedRowKeyRef.current) === -1) return
+    const row = Array.from(feed.querySelectorAll<HTMLElement>('[data-feed-key]'))
+      .find((el) => el.dataset.feedKey === focusedRowKeyRef.current)
+    row?.focus()
+  }, [feedRowKeys])
+
+  function handleFeedFocus(e: FocusEvent<HTMLDivElement>) {
+    feedHasFocusRef.current = true
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-feed-key]')
+    if (row?.dataset.feedKey) focusedRowKeyRef.current = row.dataset.feedKey
+  }
+
+  function handleFeedBlur(e: FocusEvent<HTMLDivElement>) {
+    // Removing a focused row does not move focus inside the feed, so keep the flag set
+    // in that case and restore focus to the same row on the next update.
+    const next = e.relatedTarget as Node | null
+    if (next && feedRef.current?.contains(next)) return
+    if (next) feedHasFocusRef.current = false
+  }
+
+  function handleFeedKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const feed = feedRef.current
+    if (!feed) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      feed.focus()
+      return
+    }
+    const rows = Array.from(feed.querySelectorAll<HTMLElement>('[data-feed-key]'))
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-feed-key]')
+    const next = getNextFeedIndex(row ? rows.indexOf(row) : -1, e.key, rows.length)
+    if (next === null) return
+    e.preventDefault()
+    rows[next]?.focus()
+    rows[next]?.scrollIntoView({ block: 'nearest' })
+  }
 
   if (!mounted) return null
 
@@ -248,13 +296,23 @@ export default function GlobalAlertsPage() {
           </div>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div
+          ref={feedRef}
+          tabIndex={-1}
+          role="group"
+          aria-label="Alert feed. Use arrow keys to move between alerts, Enter to open."
+          onKeyDown={handleFeedKeyDown}
+          onFocus={handleFeedFocus}
+          onBlur={handleFeedBlur}
+          className="space-y-4 focus:outline-none"
+        >
           {filteredAlerts.map((alert) => {
             const contract = contractMap[alert.contract_id]
             const network = alert.network as Network
             return (
               <Link
-                key={`${alert.transaction_hash}-${alert.timestamp}-${alert.rule_triggered}`}
+                key={alertRowKey(alert)}
+                data-feed-key={alertRowKey(alert)}
                 href={`/contracts/${contract?.id || alert.contract_id}`}
                 className="block bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 hover:border-zinc-600 hover:bg-zinc-800/50 transition-colors overflow-hidden"
               >
@@ -303,6 +361,11 @@ export default function GlobalAlertsPage() {
       {/* Pagination would go here for large datasets */}
     </div>
   )
+}
+
+/** Stable identity for a feed row, used for React keys and focus restoration. */
+function alertRowKey(alert: AlertPayload): string {
+  return `${alert.transaction_hash}-${alert.timestamp}-${alert.rule_triggered}`
 }
 
 function loadAllAlerts(): AlertPayload[] {
