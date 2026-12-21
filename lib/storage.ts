@@ -67,7 +67,7 @@ function onStorageKeyChange(key: string, callback: () => void): () => void {
   }
 }
 
-function getStorage(): Storage | undefined {
+export function getStorage(): Storage | undefined {
   if (typeof window !== 'undefined') return window.localStorage
   return (globalThis as unknown as { localStorage?: Storage }).localStorage
 }

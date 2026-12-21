@@ -13,6 +13,7 @@ const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).
 function readStoredSort(): SortOption | null {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     const value = window.localStorage.getItem(SORT_STORAGE_KEY)
     return SORT_OPTIONS.find((option) => option === value) ?? null
   } catch {
@@ -22,6 +23,7 @@ function readStoredSort(): SortOption | null {
 
 function writeStoredSort(sortBy: SortOption): void {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     window.localStorage.setItem(SORT_STORAGE_KEY, sortBy)
   } catch {
     // The sort still applies for this session.
@@ -36,6 +38,7 @@ export interface ContractListState {
   viewMode: ViewMode
   page: number
   selectedIds: string[]
+  lastAnchorId: string | null
 }
 
 export type ContractListAction =
@@ -47,6 +50,7 @@ export type ContractListAction =
   | { type: 'setPage'; page: number }
   | { type: 'clearFilters' }
   | { type: 'toggleSelected'; id: string }
+  | { type: 'selectRange'; orderedIds: string[]; targetId: string }
   | { type: 'setSelected'; ids: string[] }
   | { type: 'clearSelection' }
 
@@ -58,6 +62,7 @@ export function createInitialState(search = ''): ContractListState {
     viewMode: 'flat',
     page: 1,
     selectedIds: [],
+    lastAnchorId: null,
   }
 }
 
@@ -66,11 +71,15 @@ export function contractListReducer(
   action: ContractListAction
 ): ContractListState {
   switch (action.type) {
-    // A new search or network filter drops the selection so bulk actions never hit hidden rows (#658)
+    // Keep selection across filter/sort/page changes; hidden selections are preserved but only visible items are actionable.
     case 'setSearch':
-      return { ...state, search: action.search, page: 1, selectedIds: [] }
-    case 'setNetworkFilter':
-      return { ...state, networkFilter: action.networkFilter, page: 1, selectedIds: [] }
+      return { ...state, search: action.search, page: 1 }
+    case 'toggleNetworkFilter':
+      return { ...state, networkFilters: state.networkFilters.includes(action.network)
+        ? state.networkFilters.filter((n) => n !== action.network)
+        : [...state.networkFilters, action.network], page: 1 }
+    case 'setNetworkFilters':
+      return { ...state, networkFilters: Array.from(new Set(action.networks)), page: 1 }
     case 'setSortBy':
       return { ...state, sortBy: action.sortBy }
     case 'setViewMode':
@@ -79,17 +88,42 @@ export function contractListReducer(
       return { ...state, page: Math.max(1, action.page) }
     case 'clearFilters':
       return { ...state, search: '', networkFilters: [], page: 1 }
-    case 'toggleSelected':
+    case 'toggleSelected': {
+      const exists = state.selectedIds.includes(action.id)
       return {
         ...state,
-        selectedIds: state.selectedIds.includes(action.id)
+        selectedIds: exists
           ? state.selectedIds.filter((id) => id !== action.id)
           : [...state.selectedIds, action.id],
+        lastAnchorId: action.id,
       }
+    }
+    case 'selectRange': {
+      const { orderedIds, targetId } = action
+      const anchor = state.lastAnchorId && orderedIds.includes(state.lastAnchorId)
+        ? state.lastAnchorId
+        : targetId
+      const start = orderedIds.indexOf(anchor)
+      const end = orderedIds.indexOf(targetId)
+      if (start === -1 || end === -1) {
+        return {
+          ...state,
+          selectedIds: Array.from(new Set([...state.selectedIds, targetId])),
+          lastAnchorId: targetId,
+        }
+      }
+      const [from, to] = start <= end ? [start, end] : [end, start]
+      const rangeIds = orderedIds.slice(from, to + 1)
+      return {
+        ...state,
+        selectedIds: Array.from(new Set([...state.selectedIds, ...rangeIds])),
+        lastAnchorId: targetId,
+      }
+    }
     case 'setSelected':
       return { ...state, selectedIds: Array.from(new Set(action.ids)) }
     case 'clearSelection':
-      return { ...state, selectedIds: [] }
+      return { ...state, selectedIds: [], lastAnchorId: null }
     default:
       return state
   }
@@ -262,6 +296,7 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
   const setPage = useCallback((page: number) => dispatch({ type: 'setPage', page }), [])
   const clearFilters = useCallback(() => dispatch({ type: 'clearFilters' }), [])
   const toggleSelected = useCallback((id: string) => dispatch({ type: 'toggleSelected', id }), [])
+  const selectRange = useCallback((orderedIds: string[], targetId: string) => dispatch({ type: 'selectRange', orderedIds, targetId }), [])
   const clearSelection = useCallback(() => dispatch({ type: 'clearSelection' }), [])
   const toggleSelectAllVisible = useCallback(() => {
     const visibleIds = visible.map((contract) => contract.id)
@@ -290,6 +325,7 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
     setPage,
     clearFilters,
     toggleSelected,
+    selectRange,
     toggleSelectAllVisible,
     clearSelection,
   }
