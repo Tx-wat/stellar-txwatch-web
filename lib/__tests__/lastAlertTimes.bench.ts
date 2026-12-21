@@ -5,6 +5,7 @@
  */
 import { bench, describe } from 'vitest'
 import { getAlerts, getLastAlertTimes } from '../storage'
+import { MAX_ALERTS_PER_CONTRACT } from '../constants'
 
 const store: Record<string, string> = {}
 Object.defineProperty(globalThis, 'localStorage', {
@@ -20,7 +21,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const CONTRACTS = 50
-const ALERTS_PER_CONTRACT = 500
+const ALERTS_PER_CONTRACT = MAX_ALERTS_PER_CONTRACT
 const contractIds = Array.from({ length: CONTRACTS }, (_, i) => `CONTRACT_${i}`)
 const now = Date.now()
 

@@ -1,12 +1,5 @@
 import { z } from 'zod'
-import {
-  WatchedContract,
-  AlertPayload,
-  Network,
-  ExplorerId,
-  RuleTemplate,
-  AppSettings,
-} from '@/types'
+import { WatchedContract, AlertPayload, Network, AppSettings } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { AlertRuleSchema, AlertPayloadSchema, WatchedContractSchema } from '@/lib/schemas'
 import { emitStorageError, safeParseStorage } from '@/lib/storageLogger'
@@ -15,7 +8,8 @@ import {
   MAX_ALERTS_PER_CONTRACT,
   ALERTS_RETENTION_DAYS,
   MAX_NOTES_LENGTH,
-} from './constants'
+  STORAGE_CRITICAL_RATIO,
+} from '@/lib/constants'
 
 const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
 const ALERTS_KEY = STORAGE_KEYS.ALERTS
@@ -74,9 +68,14 @@ function onStorageKeyChange(key: string, callback: () => void): () => void {
   }
 }
 
-function getStorage(): Storage | undefined {
+export function getStorage(): Storage | undefined {
   if (typeof window !== 'undefined') return window.localStorage
   return (globalThis as unknown as { localStorage?: Storage }).localStorage
+}
+
+function getSessionStorage(): Storage | undefined {
+  if (typeof window !== 'undefined') return window.sessionStorage
+  return (globalThis as unknown as { sessionStorage?: Storage }).sessionStorage
 }
 
 function load<S extends z.ZodTypeAny>(key: string, schema: S): z.infer<S>[] {
@@ -158,7 +157,7 @@ function save<T>(key: string, data: T[]): void {
 
   if (key === ALERTS_KEY) {
     const size = getStorageSize()
-    if (size > STORAGE_QUOTA_BYTES * 0.9) {
+    if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
       // Emergency quota trim: keep only MAX_ALERTS_PER_CONTRACT newest per contract
       const alerts = data as AlertPayload[]
       const sorted = [...alerts].sort((a, b) => b.timestamp - a.timestamp)
@@ -175,7 +174,7 @@ function save<T>(key: string, data: T[]): void {
   storage.setItem(key, JSON.stringify(data))
 
   const size = getStorageSize()
-  if (size > STORAGE_QUOTA_BYTES * 0.9) {
+  if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
     // Prune old alerts if still over quota
     pruneOldAlerts()
   }
@@ -206,6 +205,14 @@ export function migrateStorage(
   setStorageVersion(targetVersion)
 }
 
+export const DEFAULT_SETTINGS: AppSettings = {
+  explorer: 'stellar-expert',
+  soundNotification: false,
+  pushNotification: false,
+  apiKeyStorageMode: 'local',
+  streamTokenStorageMode: 'local',
+}
+
 /**
  * Migration to v2:
  * - Normalizes LargeTransfer rules that only have `threshold_xlm` into the
@@ -216,8 +223,6 @@ export function migrateStorage(
  * Guards against repeated execution by checking the stored version first.
  * Calling this function when the storage version is already >= 2 is a no-op.
  */
-export const DEFAULT_SETTINGS: AppSettings = { explorer: 'stellar-expert', soundNotification: false }
-
 export function migrateToV2() {
   const storage = getStorage()
   if (!storage) return
@@ -503,7 +508,6 @@ export function getAlerts(contractId?: string): AlertPayload[] {
   if (contractId === undefined) return alerts
   return alerts.filter((a) => a.contract_id === contractId)
 }
-
 function deterministicSuffix(contractId: string, sequence: number): string {
   let h = sequence * 2654435761
   for (let i = 0; i < contractId.length; i++) {
@@ -643,32 +647,20 @@ export function onContractsChange(callback: () => void): () => void {
 
 /**
  * API key management for txwatch-core backend authentication.
- *
- * The key is stored in localStorage under `STORAGE_KEYS.API_KEY` and sent as a
- * Bearer token on requests to the txwatch-core API when
- * `NEXT_PUBLIC_API_URL` is configured.
+ * Credentials can use persistent localStorage or tab-scoped sessionStorage.
  */
-const API_KEY_STORAGE_KEY = STORAGE_KEYS.API_KEY
-
-export function getApiKey(): string | null {
-  const storage = getStorage()
-  if (!storage) return null
-  return storage.getItem(API_KEY_STORAGE_KEY)
-}
-
-export function setApiKey(key: string): void {
-  const storage = getStorage()
-  if (!storage) return
-  const trimmed = key.trim()
-  if (trimmed) {
-    storage.setItem(API_KEY_STORAGE_KEY, trimmed)
-  } else {
-    storage.removeItem(API_KEY_STORAGE_KEY)
-  }
-}
-
-export function clearApiKey(): void {
-  const storage = getStorage()
-  if (!storage) return
-  storage.removeItem(API_KEY_STORAGE_KEY)
-}
+export type {
+  CredentialStorageMode,
+} from '@/lib/credentialStorage'
+export {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  getStreamToken,
+  setStreamToken,
+  clearStreamToken,
+  getStreamTokenStorageMode,
+  setStreamTokenStorageMode,
+} from '@/lib/credentialStorage'

@@ -15,6 +15,12 @@ export const STORAGE_KEYS = {
   STORAGE_VERSION: 'txwatch_storage_version',
   /** localStorage — backend API key */
   API_KEY: 'txwatch_api_key',
+  /** localStorage — storage mode for the backend API key */
+  API_KEY_STORAGE_MODE: 'txwatch_api_key_storage_mode',
+  /** localStorage — planned stream bearer token */
+  STREAM_TOKEN: 'txwatch_stream_token',
+  /** localStorage — storage mode for the stream bearer token */
+  STREAM_TOKEN_STORAGE_MODE: 'txwatch_stream_token_storage_mode',
   /** localStorage — saved RuleBuilder templates */
   RULE_TEMPLATES: 'txwatch_rule_templates',
   /** localStorage — local/UTC timezone display preference */
@@ -29,12 +35,10 @@ export const STORAGE_KEYS = {
   ONBOARDING_COMPLETED: 'txwatch_onboarding_completed',
   /** localStorage — recently viewed contract ids (up to 5, newest first) */
   RECENTLY_VIEWED: 'txwatch_recently_viewed',
-  /** localStorage — contract list display mode (flat/grouped) */
-  CONTRACT_DISPLAY_MODE: 'txwatch_contract_display_mode',
-  /** localStorage — light/dark theme preference */
-  THEME: 'txwatch_theme',
-  /** localStorage — contract list sort option */
-  CONTRACT_LIST_SORT: 'txwatch:contract-list-sort',
+  /** localStorage — capped log of RPC endpoint probe outcomes per network */
+  ENDPOINT_HEALTH: 'txwatch_endpoint_health',
+  /** localStorage — last storage quota band the user dismissed ('warning' | 'critical') */
+  STORAGE_BANNER_DISMISSED: 'txwatch_storage_banner_dismissed',
 } as const
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]

@@ -1,5 +1,6 @@
 import { Network } from '@/types'
-import { Horizon, StrKey, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { StrKey, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { probeAndRecord, type EndpointProbe } from '@/lib/endpointHealth'
 
 const HORIZON_DEFAULTS: Record<Network, string> = {
   mainnet: 'https://horizon.stellar.org',
@@ -25,11 +26,6 @@ function validOverride(value: string | undefined): string | undefined {
     return undefined
   }
 }
-const mainnetRpcUrl =
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET ||
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-  'https://mainnet.sorobanrpc.com'
-
 function horizonUrl(network: Network): string {
   const specific = validOverride(
     process.env[`NEXT_PUBLIC_HORIZON_URL_${network.toUpperCase()}`]
@@ -198,7 +194,6 @@ export type ContractIdValidationResult =
   | { valid: true }
   | { valid: false; reason: 'format' | 'checksum'; message: string }
 
-
 /**
  * Validate a Stellar contract ID (StrKey `C...`).
  *
@@ -293,6 +288,11 @@ function normalizeArgs(
   return { network: (networks.includes(b) ? b : 'testnet') as Network, contractId: a }
 }
 
+/** User-triggered health probe for a network's Soroban RPC. Records the outcome. */
+export function probeNetworkNow(network: Network): Promise<EndpointProbe> {
+  return probeAndRecord(network, (n) => sorobanRpc(n, 'getLatestLedger', {}))
+}
+
 export interface ContractExistsResult {
   exists: boolean
   error?: string
@@ -304,10 +304,12 @@ export async function checkContractExists(
 ): Promise<ContractExistsResult> {
   const { network, contractId } = normalizeArgs(first, second)
   try {
-    const result = await sorobanRpc<{
-      entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
-    }>(network, 'getLedgerEntries', { keys: [contractId] })
-    const exists = (result.entries ?? []).some((entry) => entry != null)
+    const result = await probeAndRecord(network, () =>
+      sorobanRpc<{
+        entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
+      }>(network, 'getLedgerEntries', { keys: [contractId] }),
+    )
+    const exists = ((result as { entries?: Array<unknown> }).entries ?? []).some((entry) => entry != null)
     return { exists }
   } catch (err) {
     return { exists: false, error: err instanceof Error ? err.message : String(err) }
@@ -470,20 +472,5 @@ export async function fetchContractEvents(
     return eventsResult(events, latestLedger)
   } catch (err) {
     return eventsResult([], null, err instanceof Error ? err.message : String(err))
-  }
-}
-
-/**
- * Validate a URL for use as a webhook endpoint.
- *
- * @param url - Candidate URL string.
- * @returns `true` only for valid HTTPS URLs.
- */
-export function isValidUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:'
-  } catch {
-    return false
   }
 }

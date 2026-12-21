@@ -9,7 +9,9 @@ import { formatDateTime as defaultFormatDateTime } from '@/lib/format'
 import { useTimezoneOptional } from './TimezoneProvider'
 import AlertRuleBadge from './AlertRuleBadge'
 import CopyButton from './CopyButton'
+import WebhookLogCard from './WebhookLogCard'
 import { useSortedLog } from '@/hooks/useSortedLog'
+import { downloadAlertCsv } from '@/lib/alertCsv'
 
 /** Network values shown in the filter dropdown, plus the "all" sentinel. */
 const NETWORK_OPTIONS = ['all', 'mainnet', 'testnet', 'futurenet'] as const
@@ -39,25 +41,20 @@ const ruleTypes: AlertRuleType[] = [
 ]
 
 // CSV export always operates on the full filtered set, not just the visible window.
-function exportCSV(alerts: AlertPayload[]) {
-  const rows = [
-    ['Time', 'Rule', 'Tx Hash', 'Function', 'Amount'],
-    ...alerts.map((a) => [
-      new Date(a.timestamp).toLocaleString(),
-      a.rule_triggered,
-      a.transaction_hash,
-      a.function_name ?? 'N/A',
-      a.amount !== undefined ? `${a.amount} XLM` : 'N/A',
-    ]),
-  ]
-  const csv = rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'alerts.csv'
-  a.click()
-  URL.revokeObjectURL?.(url)
+function exportCSV(
+  alerts: AlertPayload[],
+  filters: { network?: string; dateFrom?: string; dateTo?: string } = {},
+) {
+  downloadAlertCsv(
+    alerts,
+    {},
+    undefined,
+    {
+      network: filters.network,
+      dateFrom: filters.dateFrom || undefined,
+      dateTo: filters.dateTo || undefined,
+    },
+  )
 }
 
 // Fixed row height in px — keep in sync with the row className below.
@@ -211,13 +208,13 @@ export default function WebhookLog({
       )}
 
       {/* Filter Controls */}
-      <div className="flex flex-wrap gap-2 items-center">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:items-center">
         {/* Network filter dropdown — persisted in URL query param */}
         <select
           aria-label="Filter by network"
           value={networkFilter}
           onChange={(e) => setNetworkFilter(e.target.value as NetworkFilter)}
-          className="px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full sm:w-auto px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="all">All Networks</option>
           <option value="mainnet">Mainnet</option>
@@ -225,7 +222,7 @@ export default function WebhookLog({
           <option value="futurenet">Futurenet</option>
         </select>
 
-        <div className="flex-1 min-w-[200px]">
+        <div className="w-full sm:flex-1 sm:min-w-[200px]">
           <input
             type="text"
             placeholder="Search tx hash..."
@@ -260,22 +257,22 @@ export default function WebhookLog({
       </div>
 
       {/* Date range filter */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
         <label className="text-xs text-zinc-500 font-medium">Date range:</label>
         <input
           type="date"
           aria-label="Filter from date"
           value={dateFrom}
           onChange={(e) => setDateFrom(e.target.value)}
-          className="px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full sm:w-auto px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
-        <span className="text-xs text-zinc-600">to</span>
+        <span className="text-xs text-zinc-600 hidden sm:inline">to</span>
         <input
           type="date"
           aria-label="Filter to date"
           value={dateTo}
           onChange={(e) => setDateTo(e.target.value)}
-          className="px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          className="w-full sm:w-auto px-2 py-1 rounded-lg text-xs bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
         {hasDateFilter && (
           <button
@@ -289,158 +286,123 @@ export default function WebhookLog({
       </div>
 
       {/* Export and Results */}
-      <div className="overflow-x-auto">
-        <div className="flex justify-between items-center mb-2">
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
           <span className="text-xs text-zinc-500">
             {filteredAlerts.length} of {alerts.length} alerts
           </span>
-          <select
-            aria-label="Sort log"
-            value={sortValue}
-            onChange={(e) => handleSortChange(e.target.value)}
-            className="text-xs bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-zinc-300"
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="failed-first">Failed first</option>
-            <option value="delivered-first">Delivered first</option>
-          </select>
-          {/* exportCSV receives the full filtered set, not the virtual window */}
-          <button
-            onClick={() => exportCSV(filteredAlerts)}
-            className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
-          >
-            Export CSV
-          </button>
+          <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+            <select
+              aria-label="Sort log"
+              value={sortValue}
+              onChange={(e) => handleSortChange(e.target.value)}
+              className="w-full sm:w-auto text-xs bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1.5 text-zinc-300"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="failed-first">Failed first</option>
+              <option value="delivered-first">Delivered first</option>
+            </select>
+            <button
+              onClick={() => exportCSV(filteredAlerts)}
+              className="w-full sm:w-auto text-xs text-zinc-400 hover:text-zinc-200 transition-colors border border-zinc-700 rounded-md px-2 py-1.5"
+            >
+              Export CSV
+            </button>
+          </div>
         </div>
 
         {filteredAlerts.length === 0 && !sharedTimestamps ? (
           <p className="text-sm text-zinc-500 py-4">
-            No alerts match the selected filter.
+            No alerts match the selected filter{searchQuery ? ` for "${searchQuery}"` : ''}.
           </p>
         ) : (
-          /*
-           * We use a div-based grid layout instead of a native <table> so that
-           * react-virtual can absolutely position rows inside a single tall
-           * container without breaking table semantics.  The visual appearance
-           * is identical to the previous <table> implementation.
-           */
-          <div role="table" aria-label="Alert history" className="w-full text-sm min-w-[640px]">
-            {/* Header */}
-            <div
-              role="row"
-              className="grid sticky top-0 z-10 bg-zinc-900 border-b border-zinc-800 pb-3 mb-0"
-              style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px' }}
-            >
-              {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
-                <div
-                  key={h}
-                  role="columnheader"
-                  className="pr-4 text-xs font-medium text-zinc-500 uppercase tracking-wider"
-                >
-                  {h}
-                </div>
-              ))}
-            </div>
-
-            {/* Virtualised scrollable body */}
-            <div
-              ref={parentRef}
-              onScroll={onScroll}
-              role="rowgroup"
-              style={{
-                display: 'block',
-                height: VIEWPORT_HEIGHT,
-                overflowY: 'auto',
-                position: 'relative',
-              }}
-            >
-              {/* Total-height spacer so the scrollbar reflects the virtual list. */}
-              <div aria-hidden="true" style={{ display: 'block', height: virtualizer.getTotalSize() }} />
-              {rowsToRender.map((row) => {
-                const { slot } = row
+          <>
+            {/* Mobile card layout */}
+            <div className="md:hidden space-y-3">
+              {timelineSlots.map((slot) => {
                 const alert = slot.alert
-                const isKnownRule = ruleTypes.includes(alert?.rule_triggered as AlertRuleType)
-                return (
-                  <div
-                    key={row.key}
-                    role="row"
-                    data-index={row.index}
-                    data-timestamp={slot.timestamp}
-                    ref={row.virtual ? virtualizer.measureElement : undefined}
-                    className="grid hover:bg-zinc-800/30 transition-colors border-b border-zinc-800/50"
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      transform: `translateY(${row.start}px)`,
-                      minHeight: ROW_HEIGHT,
-                      alignItems: 'center',
-                      gridTemplateColumns: '160px 180px 1fr 140px 120px 120px',
-                    }}
-                  >
-                    <div role="cell" className="pr-4 text-zinc-400 whitespace-nowrap text-xs">
-                      {formatDateTime(slot.timestamp)}
+                if (!alert) {
+                  return (
+                    <div key={`empty-${slot.timestamp}`} className="rounded-lg border border-zinc-800 bg-zinc-900/30 p-4 text-xs text-zinc-500 italic">
+                      <p className="text-[11px] uppercase tracking-wide text-zinc-500 mb-1">Time</p>
+                      <p>{formatDateTime(slot.timestamp)}</p>
+                      <p className="mt-2">No alert at this timestamp.</p>
                     </div>
-                    {alert ? (
-                      <>
-                        <div role="cell" className="pr-4 flex flex-col gap-0.5 justify-center">
-                          {isKnownRule ? (
-                            <AlertRuleBadge type={alert.rule_triggered as AlertRuleType} />
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border bg-zinc-800 text-zinc-300 border-zinc-700 w-fit">
-                              {alert.rule_triggered}
-                            </span>
-                          )}
-                          {alert.rule_triggered === 'LargeTransfer' && (
-                            <span className="sr-only">large_transfer</span>
-                          )}
-                          {alert.rule_name && (
-                            <span className="text-xs text-zinc-400 truncate" title={alert.rule_name}>
-                              {alert.rule_name}
-                            </span>
-                          )}
-                        </div>
-                        <div role="cell" className="pr-4 flex items-center gap-1.5">
-                          <a
-                            href={explorerTxUrl(network, alert.transaction_hash)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-mono text-indigo-400 hover:text-indigo-300 transition-colors"
-                          >
-                            {truncateId ? truncateId(alert.transaction_hash) : alert.transaction_hash}
-                          </a>
-                          <CopyButton text={alert.transaction_hash} />
-                        </div>
-                        <div role="cell" className="pr-4 font-mono text-zinc-400 text-xs truncate">
-                          {alert.function_name ?? 'N/A'}
-                        </div>
-                        <div role="cell" className="text-zinc-400 text-xs">
-                          {alert.amount !== undefined ? `${alert.amount} XLM` : 'N/A'}
-                        </div>
-                        <div role="cell" className="text-zinc-400 text-xs whitespace-nowrap">
-                          {alert.delivery_ms !== undefined
-                            ? alert.delivery_ms < 1000
-                              ? `${alert.delivery_ms} ms`
-                              : `${(alert.delivery_ms / 1000).toFixed(2)} s`
-                            : ''}
-                        </div>
-                      </>
-                    ) : (
-                      <div
-                        role="cell"
-                        className="col-span-5 text-zinc-600 text-xs italic"
-                        style={{ gridColumn: '2 / -1' }}
-                      >
-                        — No alert at this timestamp —
-                      </div>
-                    )}
-                  </div>
+                  )
+                }
+                const latency = alert.delivery_ms !== undefined
+                  ? alert.delivery_ms < 1000 ? `${alert.delivery_ms} ms` : `${(alert.delivery_ms / 1000).toFixed(2)} s`
+                  : undefined
+                return (
+                  <WebhookLogCard
+                    key={`${alert.transaction_hash}-${alert.timestamp}-${alert.rule_triggered}`}
+                    alert={alert}
+                    network={network}
+                    formattedTime={formatDateTime(alert.timestamp)}
+                    formattedLatency={latency}
+                    onViewPayload={() => {}}
+                  />
                 )
               })}
             </div>
-          </div>
+
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table role="table" aria-label="Alert history" className="w-full text-sm min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-zinc-800">
+                    {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
+                      <th key={h} scope="col" className="pb-3 pr-4 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {timelineSlots.map((slot) => {
+                    const alert = slot.alert
+                    return (
+                      <tr key={`${slot.timestamp}-${alert?.transaction_hash ?? 'empty'}`} className="border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors">
+                        <td className="py-3 pr-4 text-zinc-400 whitespace-nowrap text-xs">{formatDateTime(slot.timestamp)}</td>
+                        {alert ? (
+                          <>
+                            <td className="py-3 pr-4">
+                              {ruleTypes.includes(alert.rule_triggered as AlertRuleType) ? (
+                                <AlertRuleBadge type={alert.rule_triggered as AlertRuleType} />
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border bg-zinc-800 text-zinc-300 border-zinc-700 w-fit">
+                                  {alert.rule_triggered}
+                                </span>
+                              )}
+                              {alert.rule_name && (
+                                <p className="text-xs text-zinc-400 truncate mt-0.5" title={alert.rule_name}>{alert.rule_name}</p>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <a href={explorerTxUrl(alert.network ?? network, alert.transaction_hash)} target="_blank" rel="noopener noreferrer" className="font-mono text-indigo-400 hover:text-indigo-300 transition-colors">
+                                  {truncateId(alert.transaction_hash)}
+                                </a>
+                                <CopyButton value={alert.transaction_hash} label="Copy transaction hash" />
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 font-mono text-zinc-400 text-xs truncate">{alert.function_name ?? 'N/A'}</td>
+                            <td className="py-3 pr-4 text-zinc-400 text-xs">{alert.amount !== undefined ? `${alert.amount} XLM` : 'N/A'}</td>
+                            <td className="py-3 pr-4 text-zinc-400 text-xs whitespace-nowrap">
+                              {alert.delivery_ms !== undefined ? (alert.delivery_ms < 1000 ? `${alert.delivery_ms} ms` : `${(alert.delivery_ms / 1000).toFixed(2)} s`) : '—'}
+                            </td>
+                          </>
+                        ) : (
+                          <td colSpan={5} className="py-3 pr-4 text-zinc-600 text-xs italic">— No alert at this timestamp —</td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

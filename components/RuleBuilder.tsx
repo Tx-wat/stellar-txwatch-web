@@ -5,8 +5,8 @@ import { AlertRule, AlertRuleType, Network } from '@/types'
 import { formatRuleSummary } from '@/lib/format'
 import { parseRulesToml } from '@/lib/tomlRules'
 import { HORIZON_URLS } from '@/lib/stellar'
-import { MAX_TEMPLATE_NAME_LENGTH } from '@/lib/constants'
 import AlertRuleBadge from './AlertRuleBadge'
+import RuleDocsDrawer from './RuleDocsDrawer'
 import { fetchContractFunctions } from '@/lib/api'
 import {
   getRuleTemplates,
@@ -14,33 +14,31 @@ import {
   deleteRuleTemplate,
   onRuleTemplatesChange,
 } from '@/lib/ruleTemplates'
+import type { RuleTemplate } from '@/types'
+import { RULE_EDITOR_REGISTRY, RULE_TYPE_ORDER } from './rules/registry'
 
-const RULE_TYPES: AlertRuleType[] = [
+const ALERT_RULES_DOC_URL = 'https://github.com/Tx-wat/stellar-txwatch-web/wiki/alert-rules'
+
+/** Rules beyond this count may cause core-engine evaluation slowdowns. */
+const RULE_COUNT_WARNING_THRESHOLD = 20
+
+/** Max length enforced for a saved rule template's name (mirrors RuleTemplateSchema). */
+const MAX_TEMPLATE_NAME_LENGTH = 50
+
+/** Wrappable rule types for the TimeWindow wrap_rule selector. */
+const WRAP_RULE_OPTIONS: AlertRuleType[] = [
   'AnyTransaction',
   'LargeTransfer',
   'FunctionCalled',
   'AdminFunctionCalled',
   'TransactionFailed',
-  'HighFee',
   'SorobanInvocation',
   'InsufficientFunds',
   'SourceAccountMatch',
-  'TimeWindow',
 ]
-const RULE_EXAMPLES: Record<AlertRuleType, string> = {
-  'AnyTransaction': 'Alert on every transaction',
-  'LargeTransfer': 'Alert when transfer amount exceeds threshold',
-  'FunctionCalled': 'Alert when a specific function is called',
-  'AdminFunctionCalled': 'Alert when admin functions are called',
-  'TransactionFailed': 'Alert on failed transactions',
-  HighFee: 'Alert when a transaction fee exceeds threshold',
-  SorobanInvocation: 'Alert on any Soroban contract invocation',
-  InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
-  SourceAccountMatch: 'Alert when a transaction originates from a specific source account',
-  TimeWindow: 'Alert only when transactions occur within specified UTC hours or weekdays',
-}
 
-const ALERT_RULES_DOC_URL = '/docs/ALERT_RULES.md'
+const G_ADDRESS_REGEX = /^G[A-Z2-7]{55}$/
+const SAC_CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/
 
 // Minimal Horizon shapes used by the rule dry-run.
 interface HorizonOperation {
@@ -58,6 +56,7 @@ interface HorizonTransaction {
   successful: boolean
   created_at: string
   source_account: string
+  ledger?: number
   _links?: { operations?: { href: string } }
 }
 
@@ -87,6 +86,12 @@ function evaluateRule(rule: AlertRule, tx: HorizonTransaction, ops: HorizonOpera
         return !!fn && names.includes(fn)
       })
     }
+    case 'LedgerSequenceRange': {
+      if (rule.ledger_from === undefined || rule.ledger_to === undefined || tx.ledger === undefined) {
+        return false
+      }
+      return tx.ledger >= rule.ledger_from && tx.ledger <= rule.ledger_to
+    }
     default:
       return false
   }
@@ -96,45 +101,6 @@ interface DryRunResult {
   total: number
   matched: number
   matchedHashes: string[]
-}
-/** Wrappable rule types for the TimeWindow wrap_rule selector. */
-const WRAP_RULE_OPTIONS: AlertRuleType[] = [
-  'AnyTransaction',
-  'LargeTransfer',
-  'FunctionCalled',
-  'AdminFunctionCalled',
-  'TransactionFailed',
-  'SorobanInvocation',
-  'InsufficientFunds',
-  'SourceAccountMatch',
-]
-
-const TEMPLATE_STORAGE_KEY = STORAGE_KEYS.RULE_TEMPLATES
-const ALERT_RULES_DOC_URL = 'https://docs.txwatch.dev/alert-rules'
-/** Rules beyond this count may cause core-engine evaluation slowdowns. */
-const RULE_COUNT_WARNING_THRESHOLD = 20
-
-interface DryRunResult {
-  matched: number
-  total: number
-  matchedHashes: string[]
-}
-
-const G_ADDRESS_REGEX = /^G[A-Z2-7]{55}$/
-const SAC_CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/
-
-function loadTemplates(): RuleTemplate[] {
-  if (typeof window === 'undefined') return []
-  try {
-    return JSON.parse(window.localStorage.getItem(TEMPLATE_STORAGE_KEY) ?? '[]')
-  } catch {
-    return []
-  }
-}
-
-function saveTemplates(templates: RuleTemplate[]) {
-  if (typeof window === 'undefined') return
-  window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(templates))
 }
 
 interface RuleBuilderProps {
@@ -146,7 +112,6 @@ interface RuleBuilderProps {
   /** Exported function names parsed from the contract spec. When null/empty,
    *  function name inputs fall back to plain free text. */
   exportedFunctions?: string[] | null
-  /** Contract ID and network used by the Test Rule dry-run. */
   /** Contract ID whose Soroban spec should be fetched for function-name
    *  autocomplete. Shared across the FunctionCalled and AdminFunctionCalled
    *  inputs. When omitted, those inputs fall back to plain free text. */
@@ -155,16 +120,6 @@ interface RuleBuilderProps {
 }
 
 const emptyRule = (): AlertRule => ({ type: 'AnyTransaction' })
-
-const SAC_CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/
-
-const ALERT_RULES_DOC_URL = 'https://github.com/Tx-wat/stellar-txwatch-web/wiki/alert-rules'
-
-interface DryRunResult {
-  matched: number
-  total: number
-  matchedHashes: string[]
-}
 
 /** Fetches the number of decimals for a token contract via its `decimals()` function.
  *  Returns null when the value cannot be determined. */
@@ -180,6 +135,11 @@ async function fetchTokenDecimals(asset: string): Promise<number | null> {
   }
 }
 
+/** True when `type` is a rule type this builder knows how to render/edit. */
+function isKnownRuleType(type: string): type is AlertRuleType {
+  return Object.prototype.hasOwnProperty.call(RULE_EDITOR_REGISTRY, type)
+}
+
 export default function RuleBuilder({
   rules,
   onChange,
@@ -188,7 +148,6 @@ export default function RuleBuilder({
   contractId,
   network = 'testnet',
 }: RuleBuilderProps) {
-export default function RuleBuilder({ rules, onChange, onRulesChanged, contractId, network = 'testnet' }: RuleBuilderProps) {
   const [draft, setDraft] = useState<AlertRule>(emptyRule())
   const [editingIndex, setEditingIndex] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -197,9 +156,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   const [showTemplateModal, setShowTemplateModal] = useState(false)
   const [templateName, setTemplateName] = useState('')
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null)
-  const [decimalsLoading, setDecimalsLoading] = useState(false)
-  const [decimalsError, setDecimalsError] = useState<string | null>(null)
-  const [tokenDecimals, setTokenDecimals] = useState<number | null>(null)
+  const [dragIndex, setDragIndex] = useState<number | null>(null)
 
   // Token decimals state for LargeTransfer asset field
   const [tokenDecimals, setTokenDecimals] = useState<number | null>(null)
@@ -241,11 +198,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   const specFunctionSet = new Set(specFunctions)
   const datalistId = 'rule-builder-function-names'
 
-  // LargeTransfer token-decimals lookup state (kept local; unrelated to #626).
-  const [tokenDecimals, setTokenDecimals] = useState<number | null>(null)
-  const [decimalsError, setDecimalsError] = useState<string | null>(null)
-  const [decimalsLoading, setDecimalsLoading] = useState(false)
-
   function unknownFunctionNames(): string[] {
     if (!hasSpec) return []
     if (draft.type === 'FunctionCalled') {
@@ -269,11 +221,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
   const [dryRunError, setDryRunError] = useState<string | null>(null)
 
-  // Token decimals state for SAC/token thresholds
-  const [tokenDecimals, setTokenDecimals] = useState<number | null>(null)
-  const [decimalsError, setDecimalsError] = useState<string | null>(null)
-  const [decimalsLoading, setDecimalsLoading] = useState(false)
-
   function updateDraft(patch: Partial<AlertRule>) {
     setDraft((prev) => ({ ...prev, ...patch }))
     setError(null)
@@ -287,6 +234,9 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     setTokenDecimals(null)
     setDecimalsError(null)
     setDecimalsLoading(false)
+    setDryRunStatus('idle')
+    setDryRunResult(null)
+    setDryRunError(null)
   }
 
   async function handleAssetChange(asset: string) {
@@ -331,21 +281,25 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
       }
       if (newRule.type === 'FunctionCalled') return newRule.function_name === rule.function_name
       if (newRule.type === 'AdminFunctionCalled') {
-        const newNames = (newRule.function_names ?? []).sort().join(',')
-        const existingNames = (rule.function_names ?? []).sort().join(',')
+        const newNames = (newRule.function_names ?? []).slice().sort().join(',')
+        const existingNames = (rule.function_names ?? []).slice().sort().join(',')
         return newNames === existingNames
       }
       if (newRule.type === 'HighFee') return newRule.threshold_stroops === rule.threshold_stroops
-      return true // AnyTransaction and TransactionFailed
       if (newRule.type === 'SourceAccountMatch') {
         return newRule.source_account === rule.source_account
       }
       if (newRule.type === 'TimeWindow') {
         return (
-          (newRule.hours_utc ?? []).sort().join(',') === (rule.hours_utc ?? []).sort().join(',') &&
-          (newRule.weekdays ?? []).sort().join(',') === (rule.weekdays ?? []).sort().join(',') &&
+          (newRule.hours_utc ?? []).slice().sort().join(',') ===
+            (rule.hours_utc ?? []).slice().sort().join(',') &&
+          (newRule.weekdays ?? []).slice().sort().join(',') ===
+            (rule.weekdays ?? []).slice().sort().join(',') &&
           newRule.wrap_rule === rule.wrap_rule
         )
+      }
+      if (newRule.type === 'LedgerSequenceRange') {
+        return newRule.ledger_from === rule.ledger_from && newRule.ledger_to === rule.ledger_to
       }
       return true // AnyTransaction, TransactionFailed, SorobanInvocation, InsufficientFunds
     })
@@ -408,7 +362,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     if (draft.type === 'FunctionCalled') {
       if (!draft.function_name?.trim()) {
         setError('Enter a function name')
-        return
+        return false
       }
       if (!isValidFunctionName(draft.function_name.trim())) {
         setError(
@@ -420,7 +374,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     if (draft.type === 'AdminFunctionCalled') {
       if (!draft.function_names?.length) {
         setError('Enter at least one function name')
-        return
+        return false
       }
     }
     if (draft.type === 'SourceAccountMatch') {
@@ -439,13 +393,39 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
         return false
       }
     }
+    if (draft.type === 'LedgerSequenceRange') {
+      const { ledger_from, ledger_to } = draft
+      if (ledger_from === undefined || ledger_from === null || isNaN(ledger_from)) {
+        setError('Enter a valid "from" ledger sequence')
+        return false
+      }
+      if (ledger_to === undefined || ledger_to === null || isNaN(ledger_to)) {
+        setError('Enter a valid "to" ledger sequence')
+        return false
+      }
+      if (ledger_from < 0 || ledger_to < 0) {
+        setError('Ledger sequence numbers must be 0 or greater')
+        return false
+      }
+      if (ledger_from > ledger_to) {
+        setError('"From" ledger must be less than or equal to "to" ledger')
+        return false
+      }
+    }
     return true
   }
 
+  function addRule() {
+    if (!validateDraft()) return
     if (draft.type === 'AdminFunctionCalled') {
-      draft.function_names = [...(draft.function_names ?? [])].sort()
+      setDraft((prev) => ({ ...prev, function_names: [...(prev.function_names ?? [])].sort() }))
     }
-    const newRule = { ...draft }
+    const newRule = {
+      ...draft,
+      ...(draft.type === 'AdminFunctionCalled'
+        ? { function_names: [...(draft.function_names ?? [])].sort() }
+        : {}),
+    }
     if (editingIndex !== null) {
       const updated = [...rules]
       updated[editingIndex] = newRule
@@ -511,6 +491,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     const updated = rules.filter((_, i) => i !== index)
     onChange(updated)
     onRulesChanged?.(updated, 'remove')
+    if (editingIndex === index) cancelEdit()
   }
 
   function handleDragStart(index: number) {
@@ -547,27 +528,26 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
       setError('No rules to save as template')
       return
     }
-    const existing = loadTemplates()
-    const newTemplate: RuleTemplate = {
-      id: newTemplateId(),
-      name: templateName.trim(),
-      rules: [...rules],
-      created_at: Date.now(),
+    try {
+      saveRuleTemplate(name, rules)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save template')
+      return
     }
-    saveTemplates([...existing, newTemplate])
-    setTemplates([...existing, newTemplate])
     setTemplateName('')
     setShowTemplateModal(false)
+    setError(null)
   }
 
   /** Adds the template's rules to the current list, skipping rules already present. */
   function loadTemplate(templateId: string) {
     const template = templates.find((t) => t.id === templateId)
-    if (template) {
-      onChange([...template.rules])
-      onRulesChanged?.([...template.rules], 'add')
+    if (!template) return
+    const additions = template.rules.filter((rule) => !isDuplicateLabel(rule))
+    if (additions.length === 0) {
+      setWarning('All rules from this template are already added')
+      return
     }
-
     const updated = [...rules, ...additions.map((rule) => ({ ...rule }))]
     onChange(updated)
     onRulesChanged?.(updated, 'add')
@@ -576,9 +556,8 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
   }
 
   function deleteTemplate(templateId: string) {
-    const updated = loadTemplates().filter((t) => t.id !== templateId)
-    saveTemplates(updated)
-    setTemplates(updated)
+    deleteRuleTemplate(templateId)
+    if (selectedTemplateId === templateId) setSelectedTemplateId(null)
   }
 
   function openSaveTemplateModal() {
@@ -602,7 +581,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
 
   /** Fetch operations for a single transaction. */
   async function fetchOperations(tx: HorizonTransaction): Promise<HorizonOperation[]> {
-    if (!contractId) return []
     const horizonBase = HORIZON_URLS[network]
     const opsUrl = tx._links?.operations?.href ?? `${horizonBase}/transactions/${tx.hash}/operations`
     const cleanUrl = opsUrl.replace(/\{[^}]+\}/, '')
@@ -610,6 +588,19 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     if (!res.ok) return []
     const data = await res.json()
     return (data?.records ?? []) as HorizonOperation[]
+  }
+
+  /** Show Test Rule only when the draft has enough configuration to evaluate. */
+  function isDraftTestable(): boolean {
+    if (draft.type === 'LargeTransfer') {
+      return draft.asset ? (draft.threshold ?? 0) > 0 : (draft.threshold_xlm ?? 0) > 0
+    }
+    if (draft.type === 'FunctionCalled') return !!draft.function_name?.trim()
+    if (draft.type === 'AdminFunctionCalled') return (draft.function_names?.length ?? 0) > 0
+    if (draft.type === 'LedgerSequenceRange') {
+      return draft.ledger_from !== undefined && draft.ledger_to !== undefined
+    }
+    return true
   }
 
   async function handleTestRule() {
@@ -638,16 +629,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     }
   }
 
-  /** Show Test Rule only when the draft has enough configuration to evaluate. */
-  function isDraftTestable(): boolean {
-    if (draft.type === 'LargeTransfer') {
-      return draft.asset ? (draft.threshold ?? 0) > 0 : (draft.threshold_xlm ?? 0) > 0
-    }
-    if (draft.type === 'FunctionCalled') return !!draft.function_name?.trim()
-    if (draft.type === 'AdminFunctionCalled') return (draft.function_names?.length ?? 0) > 0
-    return true
-  }
-
   // Import rules from a txwatch-core TOML config (#646)
   const [importMessage, setImportMessage] = useState<string | null>(null)
   const tomlInputRef = useRef<HTMLInputElement>(null)
@@ -668,6 +649,18 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     )
   }
 
+  const liveThresholdError =
+    draft.type === 'LargeTransfer' && decimalsError && draft.asset ? decimalsError : null
+  const liveFunctionNameError =
+    draft.type === 'FunctionCalled' &&
+    draft.function_name &&
+    !isValidFunctionName(draft.function_name.trim())
+      ? 'Function name must start with a letter or underscore, contain only alphanumeric characters and underscores'
+      : null
+  const liveNameError = draft.name && draft.name.length > 60 ? 'Rule name must be 60 characters or fewer' : null
+
+  const ruleCountWarning = rules.length > RULE_COUNT_WARNING_THRESHOLD
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -687,7 +680,28 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           aria-label="TOML rule config file"
         />
         {importMessage && <p role="status" className="text-xs text-zinc-400">{importMessage}</p>}
+        <a
+          href={ALERT_RULES_DOC_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="text-xs text-indigo-400 hover:text-indigo-300"
+        >
+          Alert rules reference
+        </a>
       </div>
+
+      <div
+        data-testid="rule-count-badge"
+        className="text-xs text-zinc-500"
+      >
+        {rules.length} {rules.length === 1 ? 'rule' : 'rules'}
+      </div>
+      {ruleCountWarning && (
+        <p data-testid="rule-count-warning" className="text-xs text-amber-400">
+          Rules beyond {RULE_COUNT_WARNING_THRESHOLD} may cause core-engine evaluation slowdowns.
+        </p>
+      )}
+
       <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-3">
         {/* Rule Type */}
         <div>
@@ -698,96 +712,16 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
             onChange={(e) => handleTypeChange(e.target.value as AlertRuleType)}
             className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
           >
-            {RULE_TYPES.map((t) => (
+            {RULE_TYPE_ORDER.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {RULE_EDITOR_REGISTRY[t].label}
               </option>
             ))}
           </select>
-          <p className="text-xs text-zinc-500 mt-1">{RULE_EXAMPLES[draft.type]}</p>
+          <p className="text-xs text-zinc-500 mt-1">{RULE_EDITOR_REGISTRY[draft.type]?.example}</p>
+          <RuleDocsDrawer type={draft.type} />
         </div>
 
-        {/* LargeTransfer inputs */}
-        {draft.type === 'LargeTransfer' && (
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Asset <span className="text-zinc-600">(optional — SAC/token contract ID)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. C... (leave empty for XLM)"
-                value={draft.asset ?? ''}
-                onChange={(e) => handleAssetChange(e.target.value)}
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-              {decimalsLoading && (
-                <p className="text-xs text-zinc-500 mt-1">Fetching token decimals…</p>
-              )}
-              {!decimalsLoading && decimalsError && (
-                <p className="text-xs text-red-400 mt-1">{decimalsError}</p>
-              )}
-              {!decimalsLoading && !decimalsError && tokenDecimals !== null && (
-                <p className="text-xs text-zinc-500 mt-1">Token decimals: {tokenDecimals}</p>
-              )}            </div>
-            {draft.asset ? (
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1">
-                  Threshold (token units)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 1000"
-                  value={draft.threshold ?? ''}
-                  onChange={(e) =>
-                    updateDraft({ threshold: parseFloat(e.target.value) || undefined })
-                  }
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-                />
-                {liveThresholdError && <p className="text-xs text-red-400 mt-1">{liveThresholdError}</p>}
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-medium text-zinc-400 mb-1">
-                  Threshold (XLM)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 10000"
-                  value={draft.threshold_xlm ?? ''}
-                  onChange={(e) =>
-                    updateDraft({ threshold_xlm: parseFloat(e.target.value) || undefined })
-                  }
-                  className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-                />
-                {liveThresholdError && <p className="text-xs text-red-400 mt-1">{liveThresholdError}</p>}
-              </div>
-            )}
-          </div>
-        )}
-
-        {draft.type === 'HighFee' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Threshold (stroops) <span className="text-zinc-600">(1 XLM = 10,000,000 stroops)</span>
-            </label>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              placeholder="e.g. 100000"
-              value={draft.threshold_stroops ?? ''}
-              onChange={(e) => updateDraft({ threshold_stroops: parseInt(e.target.value, 10) || undefined })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        )}
-
-        {/* FunctionCalled input */}
         {hasSpec && (
           <datalist id={datalistId}>
             {specFunctions.map((name) => (
@@ -800,123 +734,31 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           <p className="text-xs text-zinc-500">Loading contract functions…</p>
         )}
 
-        {draft.type === 'FunctionCalled' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">Function Name</label>
-            <input
-              type="text"
-              list={hasSpec ? datalistId : undefined}
-              placeholder="e.g. transfer"
-              value={draft.function_name ?? ''}
-              onChange={(e) => updateDraft({ function_name: e.target.value })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
+        {(() => {
+          const entry = RULE_EDITOR_REGISTRY[draft.type]
+          const Editor = entry?.Editor
+          if (!Editor) return null
+          return (
+            <Editor
+              draft={draft}
+              updateDraft={updateDraft}
+              ctx={{
+                exportedFunctions,
+                specFunctions,
+                specLoading,
+                hasSpec,
+                datalistId,
+                decimalsLoading,
+                decimalsError,
+                tokenDecimals,
+                liveThresholdError,
+                liveFunctionNameError,
+                onAssetChange: handleAssetChange,
+                wrapRuleOptions: WRAP_RULE_OPTIONS,
+              }}
             />
-            {liveFunctionNameError && <p className="text-xs text-red-400 mt-1">{liveFunctionNameError}</p>}
-          </div>
-        )}
-
-        {/* AdminFunctionCalled input */}
-        {draft.type === 'AdminFunctionCalled' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Function Names <span className="text-zinc-600">(comma separated)</span>
-            </label>
-            <input
-              type="text"
-              list={hasSpec ? datalistId : undefined}
-              placeholder="e.g. set_admin, upgrade, migrate"
-              value={draft.function_names?.join(', ') ?? ''}
-              onChange={(e) =>
-                updateDraft({
-                  function_names: e.target.value
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(Boolean),
-                })
-              }
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        )}
-
-        {/* SourceAccountMatch input */}
-        {draft.type === 'SourceAccountMatch' && (
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1">
-              Source Account <span className="text-zinc-600">(Stellar G-address)</span>
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. GABC...XYZ"
-              value={draft.source_account ?? ''}
-              onChange={(e) => updateDraft({ source_account: e.target.value.trim() || undefined })}
-              className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-            />
-            <p className="text-xs text-zinc-500 mt-1">
-              Triggers when a transaction's source account matches this address.
-            </p>
-          </div>
-        )}
-
-        {/* TimeWindow inputs */}
-        {draft.type === 'TimeWindow' && (
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                UTC Hours{' '}
-                <span className="text-zinc-600">(comma separated, 0–23, optional)</span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. 9, 10, 11, 14"
-                value={draft.hours_utc?.join(', ') ?? ''}
-                onChange={(e) =>
-                  updateDraft({ hours_utc: parseIntList(e.target.value) })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Weekdays{' '}
-                <span className="text-zinc-600">
-                  (comma separated, 0=Mon … 6=Sun, optional)
-                </span>
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. 0, 1, 2, 3, 4"
-                value={draft.weekdays?.join(', ') ?? ''}
-                onChange={(e) =>
-                  updateDraft({ weekdays: parseIntList(e.target.value) })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Wrap Rule <span className="text-zinc-600">(optional — apply window to this rule type)</span>
-              </label>
-              <select
-                value={draft.wrap_rule ?? ''}
-                onChange={(e) =>
-                  updateDraft({ wrap_rule: e.target.value || undefined })
-                }
-                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
-              >
-                <option value="">— none —</option>
-                {WRAP_RULE_OPTIONS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              <p className="text-xs text-zinc-500 mt-1">
-                When set, the time window constrains this inner rule type instead of all transactions.
-              </p>
-            </div>
-          </div>
-        )}
+          )
+        })()}
 
         {/* Optional rule name */}
         <div>
@@ -945,7 +787,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           <button
             type="button"
             onClick={addRule}
-            disabled={isAddDisabled}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -969,6 +810,17 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
             </button>
           )}
 
+          {contractId && isDraftTestable() && (
+            <button
+              type="button"
+              onClick={handleTestRule}
+              disabled={dryRunStatus === 'running'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 disabled:opacity-50 text-sm font-medium text-white transition-colors"
+            >
+              {dryRunStatus === 'running' ? 'Testing…' : 'Test Rule'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openSaveTemplateModal}
@@ -985,68 +837,139 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
             Save as Template
           </button>
         </div>
+
+        {dryRunStatus === 'done' && dryRunResult && (
+          <p className="text-xs text-zinc-400">
+            Matched {dryRunResult.matched} of {dryRunResult.total} recent transactions
+          </p>
+        )}
+        {dryRunStatus === 'error' && dryRunError && (
+          <p className="text-xs text-red-400">{dryRunError}</p>
+        )}
       </div>
+
+      {/* Rule Templates — rendered only once a template exists, so this
+          section never adds an extra <select> (and the "Rule type" select
+          stays the only unnamed combobox) while the builder is empty. */}
+      {templates.length > 0 && (
+        <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-2">
+          <label htmlFor="rule-template-select" className="block text-xs font-medium text-zinc-400">
+            Load a rule template
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <select
+              id="rule-template-select"
+              aria-label="Load a rule template"
+              value={selectedTemplateId ?? ''}
+              onChange={(e) => setSelectedTemplateId(e.target.value || null)}
+              className="flex-1 min-w-[10rem] bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="">— select a template —</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name} ({template.rules.length} rule{template.rules.length !== 1 ? 's' : ''})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => selectedTemplateId && loadTemplate(selectedTemplateId)}
+              disabled={!selectedTemplateId}
+              className="px-3 py-2 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-sm font-medium text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Apply template
+            </button>
+            <button
+              type="button"
+              onClick={() => selectedTemplateId && deleteTemplate(selectedTemplateId)}
+              disabled={!selectedTemplateId}
+              className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-red-500/60 hover:text-red-300 text-sm text-zinc-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Delete template
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Rule list */}
       {rules.length > 0 && (
         <ul className="space-y-2" aria-label="Alert rules — drag to reorder">
-          {rules.map((rule, i) => (
-            <li
-              key={i}
-              draggable
-              aria-grabbed={dragIndex === i}
-              onDragStart={() => handleDragStart(i)}
-              onDragOver={(e) => handleDragOver(e, i)}
-              onDragEnd={handleDragEnd}
-              className={`flex items-center justify-between rounded-lg px-3 py-2 border cursor-grab active:cursor-grabbing ${
-                editingIndex === i ? 'bg-indigo-900/30 border-indigo-600' : 'bg-zinc-900 border-zinc-800'
-              } ${dragIndex === i ? 'opacity-50' : ''}`}
-            >
-              <div className="flex items-center gap-2 flex-wrap">
-                <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">
-                    {formatRuleSummary(rule)}
-                  </span>
-                )}
-              </div>
-              <div className="flex gap-1 ml-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(i)}
-                  className="text-zinc-600 hover:text-indigo-400 transition-colors"
-                  aria-label="Edit rule"
-                >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                    />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeRule(i)}
-                  className="text-zinc-600 hover:text-red-400 transition-colors"
-                  aria-label="Remove rule"
-                >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M6 18L18 6M6 6l12 12"
-                    />
-                  </svg>
-                </button>
-              </div>
-            </li>
-          ))}
+          {rules.map((rule, i) => {
+            const known = isKnownRuleType(rule.type)
+            return (
+              <li
+                key={i}
+                draggable
+                aria-grabbed={dragIndex === i}
+                onDragStart={() => handleDragStart(i)}
+                onDragOver={(e) => handleDragOver(e, i)}
+                onDragEnd={handleDragEnd}
+                className={`flex items-center justify-between rounded-lg px-3 py-2 border cursor-grab active:cursor-grabbing ${
+                  editingIndex === i ? 'bg-indigo-900/30 border-indigo-600' : 'bg-zinc-900 border-zinc-800'
+                } ${dragIndex === i ? 'opacity-50' : ''}`}
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  {known ? (
+                    <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
+                  ) : (
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border bg-zinc-700/40 text-zinc-300 border-zinc-600"
+                      title="This rule type isn't supported by this version of the dashboard, so it is preserved as-is and cannot be edited here."
+                    >
+                      Unsupported rule type — preserved as-is
+                    </span>
+                  )}
+                  {rule.name && (
+                    <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
+                  )}
+                  {known && formatRuleSummary(rule) && (
+                    <span className="text-xs font-mono text-zinc-400">
+                      {formatRuleSummary(rule)}
+                    </span>
+                  )}
+                  {!known && (
+                    <code className="text-xs font-mono text-zinc-500 break-all">
+                      {JSON.stringify(rule)}
+                    </code>
+                  )}
+                </div>
+                <div className="flex gap-1 ml-2">
+                  {known && (
+                    <button
+                      type="button"
+                      onClick={() => startEdit(i)}
+                      className="text-zinc-600 hover:text-indigo-400 transition-colors"
+                      aria-label="Edit rule"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={2}
+                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeRule(i)}
+                    className="text-zinc-600 hover:text-red-400 transition-colors"
+                    aria-label="Remove rule"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M6 18L18 6M6 6l12 12"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -1079,7 +1002,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="e.g. High Value Transfers, Admin Functions"
-                maxLength={50}
+                maxLength={MAX_TEMPLATE_NAME_LENGTH}
                 className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
               />
             </div>
@@ -1101,51 +1024,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
           </div>
         </div>
       )}
-
-      {/* Template selector */}
-      <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-3">
-        <h4 className="text-sm font-medium text-zinc-300">Rule Templates ({templates.length})</h4>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <label htmlFor="template-select" className="sr-only">
-            Load a rule template
-          </label>
-          <select
-            id="template-select"
-            value={selectedTemplateId ?? ''}
-            onChange={(e) => setSelectedTemplateId(e.target.value || null)}
-            disabled={templates.length === 0}
-            className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            <option value="">
-              {templates.length === 0 ? 'No templates saved yet' : 'Select a template…'}
-            </option>
-            {templates.map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.name} ({template.rules.length} rule{template.rules.length !== 1 ? 's' : ''})
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => selectedTemplateId && loadTemplate(selectedTemplateId)}
-            disabled={!selectedTemplateId}
-            className="px-3 py-2 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-sm font-medium text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Apply template
-          </button>
-          <button
-            type="button"
-            onClick={() => selectedTemplateId && deleteTemplate(selectedTemplateId)}
-            disabled={!selectedTemplateId}
-            className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-red-500/60 hover:text-red-300 text-sm text-zinc-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            Delete template
-          </button>
-        </div>
-        <p className="text-xs text-zinc-500">
-          Templates are saved in this browser and can be reused on any contract.
-        </p>
-      </div>
     </div>
   )
 }

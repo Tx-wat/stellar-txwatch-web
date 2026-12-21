@@ -47,27 +47,66 @@ chore: update deps
 
 Releases are automated with [release-please](https://github.com/googleapis/release-please): commits on `main` are collected into a release PR that bumps the version and updates `CHANGELOG.md`. Merging it tags the release, publishes GitHub release notes and pushes the Docker image to GHCR. `feat` bumps the minor version, `fix` the patch, and a `!` / `BREAKING CHANGE:` footer the major (the minor while still on `0.x`).
 
-## Adding a sanctioned convention exception
+## CI
 
-The conventions suite (`__tests__/conventions/`) fails CI when code breaks a repository convention:
+Workflows are in `.github/workflows/`:
 
-| Rule | Requirement |
-|------|-------------|
-| `storage-key-literal` | Storage keys come from `STORAGE_KEYS` in `lib/storageKeys.ts`, never from string literals. |
-| `secret-literal` | Fixtures, tests, examples and docs do not contain high-entropy values in secret-named fields. |
-| `direct-fetch` | App code calls the backend through `apiFetch` in `lib/api.ts`, not a bare `fetch()`. |
+- `ci.yml`: lint, type-check, build, and the bundle-size check on pull requests.
+- `test.yml`: `npm test` on every push and pull request.
 
-The failure message names the file and line. Fix the violation first. Only if it is genuinely needed, add an exception:
+### Cancellation
 
-1. Add an entry to `EXCEPTIONS` in `__tests__/conventions/allowlist.ts`, with `file`, `rule` and a `reason` that explains why the exception is needed.
-2. Keep one entry per file and rule. It covers every match in that file, so keep the list short.
-3. Remove the entry once the violation is fixed. The suite fails on stale entries, so the list cannot drift.
+Each workflow has a concurrency group keyed on the pull request number, or on the branch when there is
+no pull request. The behaviour is:
 
-Exceptions need review in the PR. Say why the convention cannot apply.
+- **Pull request runs** cancel any earlier run for the same pull request as soon as a new commit is
+  pushed. Only the latest commit's run finishes.
+- **Branch push runs** are not cancelled. Each push runs to completion, so `main` always has a finished
+  result for every merge.
+
+Each job has a timeout (`timeout-minutes`) so a hung runner cannot run up cost: 15 minutes for tests,
+30 minutes for lint, type-check and build, and 20 minutes for the bundle-size check. If a job legitimately
+needs longer, raise its timeout in the same pull request and say why.
+
+## Build-time environment check
+
+`npm run build` runs `prebuild` first (`scripts/validate-env.mjs`), which loads `lib/env.ts` and fails with a
+readable list of invalid variables before compilation starts. `next.config.mjs` does not validate the
+environment and does not import the bundle analyzer unless `ANALYZE=true`, so the config loads without
+dev-only packages. `lib/env.ts` still validates when the app compiles, so `next build` run directly also fails
+on bad values.
+
+## Bundle size budgets
+
+Per-route first-load JS budgets are defined in [`.size-limit.cjs`](./.size-limit.cjs). The `Bundle size`
+job in `.github/workflows/ci.yml` runs on every pull request. It builds the PR branch and the base branch,
+comments the per-route size diff on the PR, and fails when any budget is exceeded.
+
+To check locally, run `npm run build` followed by `npm run size`.
+
+### Changing a budget
+
+- **Raising a limit** (a new feature legitimately adds weight): edit the `limit` for that route in
+  `.size-limit.cjs`, and explain the increase in the PR description. Reviewers should confirm the
+  growth is intended.
+- **Lowering a limit** (after a lazy-loading or optimisation change): lower the `limit` to a value just
+  above the new measured size, so future regressions are caught. Run `npm run size` to read the measured
+  sizes before choosing the number.
+- Do not raise a limit only to make CI pass. Find the chunk that grew first.
 
 ## TypeScript types
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
+
+## Constants
+
+Storage quotas, retention windows, caps, length limits and health-check thresholds live in
+[`lib/constants.ts`](./lib/constants.ts). Put any new bound there, and import it wherever it is used. Do not
+redefine it locally, including in schemas (`lib/schemas.ts`), storage code (`lib/storage.ts`) or forms.
+`lib/__tests__/constantsParity.test.ts` fails if a bounded constant is defined anywhere else or if a schema
+limit drifts from its constant. Add new names to its `BOUNDED_CONSTANTS` list when you add a bound.
+
+UI-only `maxLength` values on individual inputs are not part of this convention.
 
 ## Architecture decisions
 
@@ -77,6 +116,34 @@ Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs
 - [ADR-0002: Freighter as the only supported wallet](./docs/adr/0002-freighter-only-wallet.md)
 
 If your change introduces or reverses an architectural decision, add a new ADR from [`docs/adr/template.md`](./docs/adr/template.md) in the same PR.
+
+## Repository hygiene
+
+- Do not commit local tool settings (for example `.claude/settings.local.json`), session scratch files, or one-off helper scripts.
+- Do not commit build caches or generated artifacts such as `*.tsbuildinfo`; they are regenerated locally and in CI.
+- Keep PR descriptions, notes, and temporary scripts out of the repository. Use the PR body or an issue comment instead.
+- If you generate a local artifact that should never be tracked, add a matching ignore rule in `.gitignore` as part of the same change.
+
+## Pre-commit hook
+
+The `.husky/pre-commit` hook runs `lint-staged` on staged `*.ts` and `*.tsx` files only: ESLint with `--fix`,
+then Prettier. Both use on-disk caches under `node_modules/.cache/`, so repeat commits only re-process files
+that changed. CI runs the same lint and format checks and stays the authoritative gate.
+
+### Skipping the pre-commit hook
+
+Use the escape hatch only when the hook is blocking you for a reason unrelated to your change, for example a
+known-slow format pass or a broken local toolchain. Do not use it to avoid fixing lint errors.
+
+```sh
+SKIP_HOOKS=1 git commit -m "..."
+SKIP_HOOKS=1 SKIP_REASON="prettier cache corrupted, fixing in #123" git commit -m "..."
+```
+
+When `SKIP_HOOKS=1` is set, the hook prompts for a reason if none is given in `SKIP_REASON`. Each skip is
+appended to `.git/skipped-hooks.log` with a UTC timestamp and the reason. Run the lint and format checks
+yourself before pushing (`npx lint-staged` on the staged files, or `npm run lint`), because CI will fail the
+pull request otherwise.
 
 ## Pull requests
 

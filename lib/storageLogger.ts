@@ -11,8 +11,12 @@ export interface StorageErrorContext {
 
 const errorHandlers: StorageErrorHandler[] = []
 
-export function onStorageError(handler: StorageErrorHandler): void {
+export function onStorageError(handler: StorageErrorHandler): () => void {
   errorHandlers.push(handler)
+  return () => {
+    const index = errorHandlers.indexOf(handler)
+    if (index !== -1) errorHandlers.splice(index, 1)
+  }
 }
 
 export function clearStorageErrorHandlers(): void {
@@ -69,8 +73,10 @@ export function emitStorageError(ctx: StorageErrorContext): void {
 export function safeParseStorage<T>(
   key: string,
   fallback: T,
-  storage: Pick<Storage, 'getItem'> = localStorage,
+  // eslint-disable-next-line no-restricted-properties -- ADR-0001 sanctioned storage-layer access
+  storage: Pick<Storage, 'getItem'> | undefined = typeof window !== 'undefined' ? window.localStorage : undefined,
 ): T {
+  if (!storage) return fallback
   const raw = storage.getItem(key)
 
   if (raw === null) {
