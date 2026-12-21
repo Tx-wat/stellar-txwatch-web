@@ -1,21 +1,19 @@
 import { z } from 'zod'
-import { WatchedContract, AlertPayload, Network, ExplorerId, RuleTemplate } from '@/types'
+import { WatchedContract, AlertPayload, Network, ExplorerId, RuleTemplate, AppSettings } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { AlertRuleSchema, AlertPayloadSchema, WatchedContractSchema } from '@/lib/schemas'
 import { emitStorageError, safeParseStorage } from '@/lib/storageLogger'
-import { WatchedContract, AlertPayload, Network, AppSettings } from '@/types'
-import { STORAGE_KEYS } from '@/lib/storageKeys'
-import { WatchedContractSchema, AlertPayloadSchema } from '@/lib/schemas'
-import { ExplorerId } from '@/lib/stellar'
 import {
   STORAGE_QUOTA_BYTES,
   MAX_ALERTS_PER_CONTRACT,
   ALERTS_RETENTION_DAYS,
   MAX_NOTES_LENGTH,
-} from './constants'
+  STORAGE_CRITICAL_RATIO,
+} from '@/lib/constants'
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   explorer: 'stellar-expert',
+  soundNotification: false,
 }
 
 const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
@@ -23,17 +21,7 @@ const ALERTS_KEY = STORAGE_KEYS.ALERTS
 const SETTINGS_KEY = STORAGE_KEYS.SETTINGS
 const RULE_TEMPLATES_KEY = STORAGE_KEYS.RULE_TEMPLATES
 const STORAGE_VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION
-export const CURRENT_STORAGE_VERSION = 2
-
-const MAX_NOTES_LENGTH = 1000
-
-/** Local definition keeps this module usable without importing UI types. */
-export interface AppSettings {
-  explorer: ExplorerId
-}
-const CURRENT_STORAGE_VERSION = 3
-
-const DEFAULT_SETTINGS: AppSettings = { explorer: 'stellar-expert' }
+export const CURRENT_STORAGE_VERSION = 3
 
 /**
  * Same-tab pub/sub registry. The browser `storage` event only fires in *other*
@@ -138,7 +126,6 @@ function getStorageSize(): number {
   return size
 }
 
-export function pruneOldAlerts(): void {
 /**
  * Returns the current localStorage usage and quota in bytes.
  * `usedBytes` counts all keys/values as UTF-16 code units (2 bytes each),
@@ -170,7 +157,7 @@ function save<T>(key: string, data: T[]): void {
 
   if (key === ALERTS_KEY) {
     const size = getStorageSize()
-    if (size > STORAGE_QUOTA_BYTES * 0.9) {
+    if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
       // Emergency quota trim: keep only MAX_ALERTS_PER_CONTRACT newest per contract
       const alerts = data as AlertPayload[]
       const sorted = [...alerts].sort((a, b) => b.timestamp - a.timestamp)
@@ -187,7 +174,7 @@ function save<T>(key: string, data: T[]): void {
   storage.setItem(key, JSON.stringify(data))
 
   const size = getStorageSize()
-  if (size > STORAGE_QUOTA_BYTES * 0.9) {
+  if (size > STORAGE_QUOTA_BYTES * STORAGE_CRITICAL_RATIO) {
     // Prune old alerts if still over quota
     pruneOldAlerts()
   }
@@ -218,11 +205,6 @@ export function migrateStorage(
   setStorageVersion(targetVersion)
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
-  explorer: 'stellar-expert',
-  soundNotification: false,
-}
-
 /**
  * Migration to v2:
  * - Normalizes LargeTransfer rules that only have `threshold_xlm` into the
@@ -233,8 +215,6 @@ const DEFAULT_SETTINGS: AppSettings = {
  * Guards against repeated execution by checking the stored version first.
  * Calling this function when the storage version is already >= 2 is a no-op.
  */
-export const DEFAULT_SETTINGS: AppSettings = { explorer: 'stellar-expert' as ExplorerId }
-
 export function migrateToV2() {
   const storage = getStorage()
   if (!storage) return
@@ -525,11 +505,6 @@ export function getAlerts(contractId?: string): AlertPayload[] {
   return alerts.filter((a) => a.contract_id === contractId)
 }
 
-export function getAlerts(contractId: string): AlertPayload[] {
-  return load(ALERTS_KEY, AlertPayloadSchema).filter(
-    (a) => a.contract_id === contractId
-  )
-}
 function deterministicSuffix(contractId: string, sequence: number): string {
   let h = sequence * 2654435761
   for (let i = 0; i < contractId.length; i++) {

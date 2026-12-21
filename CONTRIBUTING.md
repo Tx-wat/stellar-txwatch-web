@@ -98,6 +98,16 @@ To check locally, run `npm run build` followed by `npm run size`.
 
 All types live in `types/index.ts` and must stay in sync with the Rust structs in `stellar-txwatch-core`. Do not add fields here without a matching change in the core engine.
 
+## Constants
+
+Storage quotas, retention windows, caps, length limits and health-check thresholds live in
+[`lib/constants.ts`](./lib/constants.ts). Put any new bound there, and import it wherever it is used. Do not
+redefine it locally, including in schemas (`lib/schemas.ts`), storage code (`lib/storage.ts`) or forms.
+`lib/__tests__/constantsParity.test.ts` fails if a bounded constant is defined anywhere else or if a schema
+limit drifts from its constant. Add new names to its `BOUNDED_CONSTANTS` list when you add a bound.
+
+UI-only `maxLength` values on individual inputs are not part of this convention.
+
 ## Architecture decisions
 
 Significant architectural decisions are recorded as ADRs in [`docs/adr/`](./docs/adr/README.md), using the MADR format. Read the existing ADRs before proposing changes in these areas:

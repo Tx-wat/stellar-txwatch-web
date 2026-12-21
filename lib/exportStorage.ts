@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { getStorage } from '@/lib/storage'
+import { MAX_NOTES_LENGTH } from '@/lib/constants'
 
 /** The snapshot file format version. Increment when the schema changes. */
 const SNAPSHOT_VERSION = 1 as const
@@ -30,7 +31,6 @@ export interface ContractExportSnapshot {
   contracts: StoredContractExport[]
 }
 
-const MAX_NOTES_LENGTH = 1000
 
 function normalizeNotes(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
