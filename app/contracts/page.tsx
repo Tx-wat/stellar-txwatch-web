@@ -33,7 +33,8 @@ const CONTRACT_CARD_SELECTOR = '[data-contract-card="true"]'
 export function handleContractGridKeyDown(
   event: React.KeyboardEvent<HTMLDivElement>,
   router: ReturnType<typeof useRouter>,
-  toggleSelected: (id: string) => void
+  toggleSelected: (id: string) => void,
+  selectRange?: (orderedIds: string[], targetId: string) => void
 ) {
   const target = event.target as HTMLElement
   const card = target.closest(CONTRACT_CARD_SELECTOR) as HTMLElement | null
@@ -50,14 +51,22 @@ export function handleContractGridKeyDown(
     case 'ArrowDown': {
       event.preventDefault()
       const next = cards[index + 1]
-      next?.focus()
+      if (next) {
+        next.focus()
+        const id = next.dataset.contractId
+        if (event.shiftKey && id && selectRange) selectRange(cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x)), id)
+      }
       break
     }
     case 'ArrowLeft':
     case 'ArrowUp': {
       event.preventDefault()
       const prev = cards[index - 1]
-      prev?.focus()
+      if (prev) {
+        prev.focus()
+        const id = prev.dataset.contractId
+        if (event.shiftKey && id && selectRange) selectRange(cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x)), id)
+      }
       break
     }
     case 'Enter': {
@@ -69,7 +78,14 @@ export function handleContractGridKeyDown(
     case ' ': {
       event.preventDefault()
       const id = card.dataset.contractId
-      if (id) toggleSelected(id)
+      if (id) {
+        if (event.shiftKey && selectRange) {
+          const orderedIds = cards.map((c) => c.dataset.contractId).filter((x): x is string => Boolean(x))
+          selectRange(orderedIds, id)
+        } else {
+          toggleSelected(id)
+        }
+      }
       break
     }
     default:
@@ -198,6 +214,15 @@ export default function ContractsPage() {
   const todayAlertCount = getTodayAlertCount()
   const hasFilteredContracts = list.filtered.length > 0
 
+  const orderedIds = list.sorted.map((c) => c.id)
+  const handleSelectClick = (id: string, shiftKey: boolean) => {
+    if (shiftKey) {
+      list.selectRange(orderedIds, id)
+    } else {
+      list.toggleSelected(id)
+    }
+  }
+
   const renderCard = (contract: WatchedContract) => {
     const selected = list.selectedIds.includes(contract.id)
     if (displayMode === 'list') {
@@ -206,7 +231,8 @@ export default function ContractsPage() {
           <input
             type="checkbox"
             checked={selected}
-            onChange={() => list.toggleSelected(contract.id)}
+            onChange={() => {}}
+            onClick={(e) => handleSelectClick(contract.id, (e as React.MouseEvent<HTMLInputElement>).shiftKey)}
             aria-label={`Select ${contract.label}`}
             className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-indigo-600 shrink-0"
           />
@@ -243,7 +269,8 @@ export default function ContractsPage() {
         <input
           type="checkbox"
           checked={selected}
-          onChange={() => list.toggleSelected(contract.id)}
+          onChange={() => {}}
+          onClick={(e) => handleSelectClick(contract.id, (e as React.MouseEvent<HTMLInputElement>).shiftKey)}
           aria-label={`Select ${contract.label}`}
           className="absolute bottom-3 right-3 h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-indigo-600"
         />
@@ -404,7 +431,7 @@ export default function ContractsPage() {
                 </h2>
                 <div
                   className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-                  onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
+                  onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
                 >
                   {networkContracts.map(renderCard)}
                 </div>
@@ -440,7 +467,7 @@ export default function ContractsPage() {
                   <div
                     id={`group-section-${group.key}`}
                     className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
+                    onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
                   >
                     {group.contracts.map(renderCard)}
                   </div>
@@ -453,7 +480,7 @@ export default function ContractsPage() {
         <>
           <div
             className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
-            onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected)}
+            onKeyDown={(e) => handleContractGridKeyDown(e, router, list.toggleSelected, list.selectRange)}
           >
             {list.paginated.map(renderCard)}
           </div>
