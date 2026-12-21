@@ -73,8 +73,10 @@ export function emitStorageError(ctx: StorageErrorContext): void {
 export function safeParseStorage<T>(
   key: string,
   fallback: T,
-  storage: Pick<Storage, 'getItem'> = localStorage,
+  // eslint-disable-next-line no-restricted-properties -- ADR-0001 sanctioned storage-layer access
+  storage: Pick<Storage, 'getItem'> | undefined = typeof window !== 'undefined' ? window.localStorage : undefined,
 ): T {
+  if (!storage) return fallback
   const raw = storage.getItem(key)
 
   if (raw === null) {

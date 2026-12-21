@@ -1,8 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { AlertRule } from '@/types'
-import RuleBuilder from '@/components/RuleBuilder'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 interface EditRulesModalProps {
   initialRules: AlertRule[]

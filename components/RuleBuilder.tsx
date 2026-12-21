@@ -9,6 +9,7 @@ import { parseRulesToml } from '@/lib/tomlRules'
 import { HORIZON_URLS } from '@/lib/stellar'
 import { MAX_TEMPLATE_NAME_LENGTH } from '@/lib/constants'
 import AlertRuleBadge from './AlertRuleBadge'
+import RuleDocsDrawer from './RuleDocsDrawer'
 import { fetchContractFunctions } from '@/lib/api'
 import type { Network } from '@/types'
 import {
@@ -723,6 +724,7 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
             ))}
           </select>
           <p className="text-xs text-zinc-500 mt-1">{RULE_EXAMPLES[draft.type]}</p>
+          <RuleDocsDrawer type={draft.type} />
         </div>
 
         {/* Per-type editor fields (registry-driven, issue #781) */}

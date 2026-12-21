@@ -1,6 +1,7 @@
 import { AlertRule, RuleTemplate } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { RuleTemplateSchema } from '@/lib/schemas'
+import { getStorage } from '@/lib/storage'
 
 /**
  * Persistence and change notification for reusable RuleBuilder templates.
@@ -14,11 +15,6 @@ const TEMPLATES_KEY = STORAGE_KEYS.RULE_TEMPLATES
 
 type Listener = () => void
 const listeners = new Set<Listener>()
-
-function getStorage(): Storage | undefined {
-  if (typeof window !== 'undefined') return window.localStorage
-  return (globalThis as unknown as { localStorage?: Storage }).localStorage
-}
 
 function notify(): void {
   for (const listener of Array.from(listeners)) {
