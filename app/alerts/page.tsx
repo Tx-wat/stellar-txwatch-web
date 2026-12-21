@@ -115,7 +115,7 @@ export default function GlobalAlertsPage() {
     <div className="space-y-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Global Alert Feed</h1>
+          <h1 data-tour-alerts-feed className="text-2xl font-bold text-zinc-100">Global Alert Feed</h1>
           <p className="text-sm text-zinc-500 mt-1">View alerts across all registered contracts</p>
         </div>
         {filteredAlerts.length > 0 && (
