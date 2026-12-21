@@ -1,6 +1,7 @@
 import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
 import { getApiKey } from '@/lib/credentialStorage'
 import type { Network, WatchedContract } from '@/types'
+import { reportNetworkFailure, reportNetworkSuccess } from '@/lib/connectivity'
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
 
@@ -40,10 +41,12 @@ export async function apiFetch<T>(
     })
   } catch (err) {
     if (err instanceof TypeError) {
+      reportNetworkFailure()
       throw new Error('Network offline — check your internet connection')
     }
     throw err
   }
+  reportNetworkSuccess()
 
   if (!res.ok) {
     const text = await res.text()
