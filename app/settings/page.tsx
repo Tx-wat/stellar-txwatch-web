@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
-import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/lib/storage'
+import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import { runMaintenance, type MaintenanceReport } from '@/lib/storageMaintenance'
 import { testApiConnection } from '@/lib/api'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import Toast from '@/components/Toast'
@@ -62,6 +63,9 @@ export default function SettingsPage() {
   const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
   const [notificationPermission, setNotificationPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default')
 
+  const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
+  const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
   // Hydrate stored key and settings on client mount
@@ -85,6 +89,7 @@ export default function SettingsPage() {
     } else {
       setNotificationPermission('unsupported')
     }
+    setStorageUsage(getStorageUsage())
     setMounted(true)
   }, [])
 
@@ -524,6 +529,54 @@ export default function SettingsPage() {
               Browser notifications are sent only for enabled event types and only when permission is granted.
             </p>
           </div>
+        </div>
+
+        {/* Storage diagnostics card */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Inspect local storage usage and run maintenance (migrate, prune, reconcile, purge orphans).
+            </p>
+          </div>
+
+          <div className="text-sm text-zinc-300">
+            <span className="text-zinc-500">Usage:</span>{' '}
+            <span data-testid="storage-usage">
+              {storageUsage ? `${(storageUsage.usedBytes / 1024).toFixed(1)} KB / ${(storageUsage.quotaBytes / 1024 / 1024).toFixed(1)} MB` : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const report = runMaintenance()
+                setMaintenanceReport(report)
+                setStorageUsage(getStorageUsage())
+                setToast({ message: `Maintenance complete (${report.totalMutations} mutations)`, type: 'success' })
+              }}
+              className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Run storage maintenance"
+            >
+              Run maintenance
+            </button>
+          </div>
+
+          {maintenanceReport && (
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3 space-y-2" data-testid="maintenance-report">
+              <p className="text-xs text-zinc-400">
+                Last run: {new Date(maintenanceReport.ranAt).toLocaleString()} · Total mutations: {maintenanceReport.totalMutations}
+              </p>
+              <ul className="text-xs text-zinc-300 space-y-1">
+                {maintenanceReport.steps.map((s) => (
+                  <li key={s.step}>
+                    <span className="font-mono text-zinc-400">{s.step}</span>: {s.mutations} mutation(s)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </div>
     </>
