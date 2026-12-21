@@ -9,6 +9,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Run the suite in a UTC and a far-east timezone to catch date-dependent flakes (#833).
+        tz: [UTC, Pacific/Kiritimati]
+    env:
+      TZ: ${{ matrix.tz }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

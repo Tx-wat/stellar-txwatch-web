@@ -106,7 +106,7 @@ Rules of thumb:
 
 ## Fixtures
 
-There are no shared fixture modules yet. The convention in use is:
+Inline fixtures are the default. The convention in use is:
 
 - Declare fixtures inline at the top of the test file, with a descriptive name ending in `Fixture`
   (for example `contractsFixture` and `alertsFixture` in `__tests__/CompareContractsPage.test.tsx`).
@@ -117,6 +117,36 @@ There are no shared fixture modules yet. The convention in use is:
 
 If a fixture is needed by more than one file, move it to a shared module and update this section in the
 same PR.
+
+### Seeding storage and pinning the clock
+
+Shared helpers live in `__tests__/support/seedStorage.ts`:
+
+- `seedStorage({ CONTRACTS: [...], ALERTS: [...] })` writes JSON under keys from `lib/storageKeys.ts`.
+  Do not write raw key strings in tests.
+- `resetStorage()` clears every app-owned key from `localStorage` and `sessionStorage`.
+- `useStorageReset()` runs `resetStorage()` before and after each test in a `describe` block.
+- `useFixedClock()` pins `Date` to `FIXED_NOW_MS` (2026-01-15 12:00 UTC) for the block. Use it for
+  suites that count "today" alerts, prune by retention, or show relative times.
+
+```ts
+import { describe, it, expect } from 'vitest'
+import { seedStorage, useStorageReset, useFixedClock, FIXED_NOW_MS } from '@/__tests__/support/seedStorage'
+
+describe('today alert count', () => {
+  useStorageReset()
+  useFixedClock()
+
+  it('counts alerts from the fixed day only', () => {
+    seedStorage({ ALERTS: [{ timestamp: FIXED_NOW_MS - 60_000 /* ... */ }] })
+    // assertions here
+  })
+})
+```
+
+CI runs the whole suite twice, once with `TZ=UTC` and once with `TZ=Pacific/Kiritimati`
+(see `.github/workflows/test.yml`). A test that passes in one zone and fails in the other is
+date-dependent and should use `useFixedClock()`.
 
 ## Unit tests
 
