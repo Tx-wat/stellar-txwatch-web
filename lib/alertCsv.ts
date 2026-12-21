@@ -32,8 +32,17 @@ function formatLatency(ms: number | undefined): string {
   return `${(ms / 1000).toFixed(2)} s`
 }
 
+/**
+ * CSV timestamp semantics: exported time cells are always absolute UTC
+ * ISO-8601 strings, regardless of the on-screen UTC/local toggle, so exports
+ * are stable and machine-parseable.
+ */
+export function formatCsvTimestamp(ms: number): string {
+  return new Date(ms).toISOString()
+}
+
 export const ALERT_CSV_COLUMNS: AlertCsvColumn[] = [
-  { id: 'time', label: 'Time', get: (a) => new Date(a.timestamp).toLocaleString() },
+  { id: 'time', label: 'Time', get: (a) => formatCsvTimestamp(a.timestamp) },
   {
     id: 'contract',
     label: 'Contract',
@@ -54,7 +63,7 @@ export const ALERT_CSV_COLUMNS: AlertCsvColumn[] = [
   {
     id: 'last_attempt',
     label: 'Last Attempt',
-    get: (a) => (a.delivery_last_attempt ? new Date(a.delivery_last_attempt).toLocaleString() : 'N/A'),
+    get: (a) => (a.delivery_last_attempt ? formatCsvTimestamp(a.delivery_last_attempt) : 'N/A'),
   },
   { id: 'latency', label: 'Latency', get: (a) => formatLatency(a.delivery_ms) },
   { id: 'memo', label: 'Memo', get: (a: any) => a.memo ?? '' },

@@ -5,11 +5,14 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 import { StorageProvider } from '@/lib/StorageContext'
 import { ToastProvider } from '@/components/ToastProvider'
 import { TimezoneProvider } from '@/components/TimezoneProvider'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
 import ThemeProvider from '@/components/ThemeProvider'
 import ThemeToggle from '@/components/ThemeToggle'
@@ -63,6 +66,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
                     <div className="flex items-center gap-3">
                       <ThemeToggle />
+                      <ConnectivityIndicator />
                       <HeaderSyncStatus />
                       <WalletStatusBadge />
                       <FreighterConnect />
