@@ -84,7 +84,7 @@ export async function deleteContractFromApi(id: string): Promise<void> {
  * Pings the txwatch-core health endpoint with the stored API key.
  * Falls back to the root path when /health is not exposed.
  */
-export async function testApiConnection(): Promise<{
+export async function testApiConnection(signal?: AbortSignal): Promise<{
   ok: boolean
   status: number
   message: string
@@ -103,8 +103,8 @@ export async function testApiConnection(): Promise<{
       headers.set(name, value)
     }
 
-    const res = await fetch(`${BASE_URL}/health`, { headers })
-    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers }) : res
+    const res = await fetch(`${BASE_URL}/health`, { headers, signal })
+    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers, signal }) : res
     const ok = target.ok
     return {
       ok,
@@ -116,6 +116,7 @@ export async function testApiConnection(): Promise<{
           : `Server returned ${target.status}`,
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
     return {
       ok: false,
       status: 0,
@@ -292,11 +293,6 @@ export async function fetchTokenDecimals(
   )
 }
 
-export interface TestWebhookResult {
-  status: number
-  ok: boolean
-}
-
 /**
  * Sends a mock alert payload to a webhook URL so users can verify delivery
  * before going live. The fourth argument accepts either a timeout in
@@ -313,12 +309,8 @@ export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,
   network: Network = 'testnet',
-  timeoutOrSignal: number | AbortSignal = 10000,
-  signers?: string[]
+  timeoutOrSignal: number | AbortSignal = 10000
 ): Promise<TestWebhookResult> {
-  signal?: AbortSignal,
-  signers?: string[]
-): Promise<{ status: number; ok: boolean }> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -334,13 +326,16 @@ export async function sendTestWebhook(
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
   }
 
-  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  // Callers pass their own AbortSignal; without one, fall back to a timeout
+  // derived from the numeric form of `timeoutOrSignal`.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
-  let requestSignal = signal
+  let requestSignal: AbortSignal | undefined =
+    timeoutOrSignal instanceof AbortSignal ? timeoutOrSignal : undefined
 
   if (!requestSignal) {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), 10000)
+    const ms = typeof timeoutOrSignal === 'number' ? timeoutOrSignal : 10000
+    timeoutId = setTimeout(() => controller.abort(), ms)
     requestSignal = controller.signal
   }
 
@@ -351,16 +346,15 @@ export async function sendTestWebhook(
       body: JSON.stringify(payload),
       signal: requestSignal,
     })
-    if (!res.ok) {
-      throw new Error(`Webhook returned ${res.status}`)
-    }
-    return { status: res.status, ok: res.ok }
     let bodyPreview = ''
     try {
       const text = await res.text()
       bodyPreview = text.slice(0, 200)
     } catch {
       bodyPreview = ''
+    }
+    if (!res.ok) {
+      throw new Error(`Webhook returned ${res.status}`)
     }
     return { status: res.status, ok: res.ok, bodyPreview }
   } catch (error) {

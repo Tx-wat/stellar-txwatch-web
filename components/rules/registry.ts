@@ -6,6 +6,7 @@ import FunctionCalledEditor from './FunctionCalledEditor'
 import AdminFunctionCalledEditor from './AdminFunctionCalledEditor'
 import SourceAccountMatchEditor from './SourceAccountMatchEditor'
 import TimeWindowEditor from './TimeWindowEditor'
+import LedgerSequenceRangeEditor from './LedgerSequenceRangeEditor'
 import type { RuleEditorProps } from './types'
 
 export interface RuleTypeRegistryEntry {
@@ -89,6 +90,13 @@ export const RULE_EDITOR_REGISTRY: Record<AlertRuleType, RuleTypeRegistryEntry> 
     Editor: TimeWindowEditor,
     createEmpty: () => empty('TimeWindow'),
   },
+  LedgerSequenceRange: {
+    type: 'LedgerSequenceRange',
+    label: 'LedgerSequenceRange',
+    example: "Alert when the transaction's ledger sequence falls within a range",
+    Editor: LedgerSequenceRangeEditor,
+    createEmpty: () => empty('LedgerSequenceRange'),
+  },
 }
 
 export const RULE_TYPE_ORDER: AlertRuleType[] = [
@@ -102,6 +110,7 @@ export const RULE_TYPE_ORDER: AlertRuleType[] = [
   'InsufficientFunds',
   'SourceAccountMatch',
   'TimeWindow',
+  'LedgerSequenceRange',
 ]
 
 export function getRuleEditor(type: AlertRuleType) {
