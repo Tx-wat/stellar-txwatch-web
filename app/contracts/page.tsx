@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
-import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
+import { getContracts, deleteContract, deleteContracts, saveContract, getTodayAlertCount, getAlerts } from '@/lib/storage'
+import { UNDO_WINDOW_MS } from '@/lib/constants'
+import { createUndoBatch, restoreUndoBatch, sweepUndoBatch, type UndoBatch } from '@/lib/undoBatch'
+import { useToastOptional } from '@/components/ToastProvider'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
@@ -165,10 +167,42 @@ export default function ContractsPage() {
     }
   }
 
+  // Bulk delete keeps one undo batch (contracts plus their alerts) for UNDO_WINDOW_MS (#826)
+  const [undoBatch, setUndoBatch] = useState<UndoBatch | null>(null)
+  const toast = useToastOptional()
+
   const handleDeleteSelected = () => {
-    deleteContracts(list.selectedIds)
+    const selectedIds = Array.from(new Set(list.selectedIds))
+    const snapshots = getContracts()
+      .filter((contract) => selectedIds.includes(contract.id))
+      .map((contract) => ({ contract, alerts: getAlerts(contract.contract_id) }))
+    deleteContracts(selectedIds)
     list.clearSelection()
     setAllContracts(getContracts())
+    if (snapshots.length > 0) setUndoBatch(createUndoBatch(snapshots))
+  }
+
+  // Expiry sweep: the undo control disappears once the window closes
+  useEffect(() => {
+    if (!undoBatch) return
+    const timer = setTimeout(() => setUndoBatch(null), UNDO_WINDOW_MS)
+    return () => clearTimeout(timer)
+  }, [undoBatch])
+
+  const handleUndoBatch = () => {
+    if (!undoBatch) return
+    const now = Date.now()
+    const pending = sweepUndoBatch(undoBatch, now, UNDO_WINDOW_MS)
+    setUndoBatch(null)
+    if (!pending) return
+    try {
+      const { restored } = restoreUndoBatch(pending, now, UNDO_WINDOW_MS)
+      setAllContracts(getContracts())
+      toast?.addToast(`Restored ${restored} ${restored === 1 ? 'contract' : 'contracts'}`, 'success')
+    } catch {
+      setAllContracts(getContracts())
+      toast?.addToast('Could not restore the deleted contracts', 'error')
+    }
   }
 
   // Downloads only the selected contracts, in the same format as the full export (#653)
@@ -327,6 +361,37 @@ export default function ContractsPage() {
           onClearSelection={list.clearSelection}
           onDeleteSelected={handleDeleteSelected}
         />
+      )}
+
+      {undoBatch && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 shadow-lg"
+        >
+          <p className="text-sm text-zinc-300">
+            Deleted{' '}
+            <span className="text-zinc-100 font-medium">
+              {undoBatch.members.length === 1
+                ? undoBatch.members[0].contract.label
+                : `${undoBatch.members.length} contracts`}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={handleUndoBatch}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoBatch(null)}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* Recently Viewed section — shown when there are contracts and the user

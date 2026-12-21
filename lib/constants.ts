@@ -14,3 +14,5 @@ export const STORAGE_WARNING_RATIO = 0.75
 export const STORAGE_CRITICAL_RATIO = 0.9
 /** Max webhook test outcomes kept per contract in the test history panel. */
 export const MAX_WEBHOOK_TEST_OUTCOMES = 10
+/** How long a deleted contract (or bulk-deleted batch) can be restored. */
+export const UNDO_WINDOW_MS = 8000
