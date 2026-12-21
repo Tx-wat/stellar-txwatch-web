@@ -1,8 +1,6 @@
-'use client';
-
-import React from 'react';
+import React, { useState } from 'react';
 import { EXPLORERS, explorerTxUrl } from '@/lib/stellar';
-import { getSettings } from '@/lib/storage';
+import { useExplorerPreference } from '@/hooks/useExplorerPreference';
 import type { Network } from '@/types';
 
 export interface WebhookEntry {
@@ -44,10 +42,22 @@ function truncateHash(hash: string, chars = 8): string {
   return `${hash.slice(0, chars)}…${hash.slice(-chars)}`;
 }
 
-export function WebhookLogCard({ entry }: WebhookLogCardProps) {
-  // Explorer comes from the saved settings, not a separate hook (#551).
-  const explorer = getSettings().explorer;
-  const explorerName = EXPLORERS.find((e) => e.id === explorer)?.name ?? explorer;
+interface AlertPayloadModalProps {
+  entry: WebhookEntry;
+  onClose: () => void;
+}
+
+function AlertPayloadModal({ entry, onClose }: AlertPayloadModalProps) {
+  const [copied, setCopied] = useState(false);
+
+  const payload = JSON.stringify(entry, null, 2);
+
+  function handleCopy() {
+    navigator.clipboard.writeText(payload).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }
 
   return (
     <div
@@ -94,6 +104,7 @@ export function WebhookLogCard({ entry }: WebhookLogCardProps) {
 
 export function WebhookLogCard({ entry }: WebhookLogCardProps) {
   const explorer = useExplorerPreference();
+  const explorerName = EXPLORERS.find((e) => e.id === explorer)?.name ?? explorer;
   const [showPayload, setShowPayload] = useState(false);
 
   return (
@@ -117,47 +128,59 @@ export function WebhookLogCard({ entry }: WebhookLogCardProps) {
           <span aria-label="Time">{formatTimestamp(entry.timestamp)}</span>
         </div>
 
-      {entry.txHash && (
-        <div className="text-xs">
-          <span className="text-muted-foreground">Tx: </span>
-          <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, explorer)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-mono text-primary hover:underline break-all"
-            aria-label={`View transaction ${entry.txHash} on ${explorerName}`}
+        {entry.txHash && (
+          <div className="text-xs">
+            <span className="text-muted-foreground">Tx: </span>
+            <a
+              href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, explorer)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-primary hover:underline break-all"
+              aria-label={`View transaction ${entry.txHash} on ${explorerName}`}
+            >
+              {truncateHash(entry.txHash)}
+            </a>
+          </div>
+        )}
+
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => setShowPayload(true)}
+            className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+            aria-label="View full alert payload"
           >
             View Payload
           </button>
         </div>
+
+        {/* Explicit explorer links, so Horizon and Stellar Expert are always one click away (#659) */}
+        {entry.txHash && (
+          <div className="flex flex-wrap gap-3 text-xs">
+            <a
+              href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'horizon')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline"
+            >
+              View on Horizon
+            </a>
+            <a
+              href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'stellar-expert')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline"
+            >
+              View on Stellar Expert
+            </a>
+          </div>
+        )}
       </article>
 
       {showPayload && (
         <AlertPayloadModal entry={entry} onClose={() => setShowPayload(false)} />
       )}
-
-      {/* Explicit explorer links, so Horizon and Stellar Expert are always one click away (#659) */}
-      {entry.txHash && (
-        <div className="flex flex-wrap gap-3 text-xs">
-          <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'horizon')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:underline"
-          >
-            View on Horizon
-          </a>
-          <a
-            href={explorerTxUrl(entry.network ?? 'testnet', entry.txHash, 'stellar-expert')}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary hover:underline"
-          >
-            View on Stellar Expert
-          </a>
-        </div>
-      )}
-    </article>
+    </>
   );
 }
 

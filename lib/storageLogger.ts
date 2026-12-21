@@ -46,10 +46,6 @@ function isDevelopment(): boolean {
 export function emitStorageError(ctx: StorageErrorContext): void {
   const debugEnabled =
     typeof process !== 'undefined' && process.env.DEBUG_STORAGE === 'true'
-export function emitStorageError(ctx: StorageErrorContext): void {
-  const isDev = env.NODE_ENV !== 'production';
-  const debugEnabled = env.DEBUG_STORAGE;
-
   if (isDevelopment() || debugEnabled) {
     console.warn(
       `[storage] Parse error for key "${ctx.key}" at ${ctx.timestamp}:`,

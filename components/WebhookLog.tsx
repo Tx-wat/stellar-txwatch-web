@@ -319,30 +319,6 @@ export default function WebhookLog({
             No alerts match the selected filter.
           </p>
         ) : (
-          <table role="table" aria-label="Alert history" className="w-full text-sm min-w-[640px]">
-            <thead>
-              <tr
-                role="row"
-                className="grid border-b border-zinc-800 pb-3 mb-0"
-                style={{ gridTemplateColumns: '160px 180px 1fr 140px 120px 120px' }}
-              >
-                {['Time', 'Rule', 'Tx Hash', 'Function', 'Amount', 'Latency'].map((h) => (
-                  <th
-                    key={h}
-                    scope="col"
-                    role="columnheader"
-                    className="pr-4 text-left text-xs font-medium text-zinc-500 uppercase tracking-wider"
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody
-              ref={parentRef as unknown as React.RefObject<HTMLTableSectionElement>}
-            No alerts match the selected filter{searchQuery ? ` for "${searchQuery}"` : ''}.
-          </p>
-        ) : (
           /*
            * We use a div-based grid layout instead of a native <table> so that
            * react-virtual can absolutely position rows inside a single tall
@@ -380,15 +356,13 @@ export default function WebhookLog({
               }}
             >
               {/* Total-height spacer so the scrollbar reflects the virtual list. */}
-              <tr aria-hidden="true" style={{ display: 'block', height: virtualizer.getTotalSize() }}>
-                <td colSpan={6} style={{ padding: 0, border: 0 }} />
-              </tr>
+              <div aria-hidden="true" style={{ display: 'block', height: virtualizer.getTotalSize() }} />
               {rowsToRender.map((row) => {
                 const { slot } = row
                 const alert = slot.alert
                 const isKnownRule = ruleTypes.includes(alert?.rule_triggered as AlertRuleType)
                 return (
-                  <tr
+                  <div
                     key={row.key}
                     role="row"
                     data-index={row.index}
@@ -406,12 +380,12 @@ export default function WebhookLog({
                       gridTemplateColumns: '160px 180px 1fr 140px 120px 120px',
                     }}
                   >
-                    <td role="cell" className="pr-4 text-zinc-400 whitespace-nowrap text-xs">
+                    <div role="cell" className="pr-4 text-zinc-400 whitespace-nowrap text-xs">
                       {formatDateTime(slot.timestamp)}
-                    </td>
+                    </div>
                     {alert ? (
                       <>
-                        <td role="cell" className="pr-4 flex flex-col gap-0.5 justify-center">
+                        <div role="cell" className="pr-4 flex flex-col gap-0.5 justify-center">
                           {isKnownRule ? (
                             <AlertRuleBadge type={alert.rule_triggered as AlertRuleType} />
                           ) : (
@@ -427,8 +401,8 @@ export default function WebhookLog({
                               {alert.rule_name}
                             </span>
                           )}
-                        </td>
-                        <td role="cell" className="pr-4 flex items-center gap-1.5">
+                        </div>
+                        <div role="cell" className="pr-4 flex items-center gap-1.5">
                           <a
                             href={explorerTxUrl(network, alert.transaction_hash)}
                             target="_blank"
@@ -438,35 +412,35 @@ export default function WebhookLog({
                             {truncateId ? truncateId(alert.transaction_hash) : alert.transaction_hash}
                           </a>
                           <CopyButton text={alert.transaction_hash} />
-                        </td>
-                        <td role="cell" className="pr-4 font-mono text-zinc-400 text-xs truncate">
+                        </div>
+                        <div role="cell" className="pr-4 font-mono text-zinc-400 text-xs truncate">
                           {alert.function_name ?? 'N/A'}
-                        </td>
-                        <td role="cell" className="text-zinc-400 text-xs">
+                        </div>
+                        <div role="cell" className="text-zinc-400 text-xs">
                           {alert.amount !== undefined ? `${alert.amount} XLM` : 'N/A'}
-                        </td>
-                        <td role="cell" className="text-zinc-400 text-xs whitespace-nowrap">
+                        </div>
+                        <div role="cell" className="text-zinc-400 text-xs whitespace-nowrap">
                           {alert.delivery_ms !== undefined
                             ? alert.delivery_ms < 1000
                               ? `${alert.delivery_ms} ms`
                               : `${(alert.delivery_ms / 1000).toFixed(2)} s`
                             : ''}
-                        </td>
+                        </div>
                       </>
                     ) : (
-                      <td
+                      <div
                         role="cell"
                         className="col-span-5 text-zinc-600 text-xs italic"
                         style={{ gridColumn: '2 / -1' }}
                       >
                         — No alert at this timestamp —
-                      </td>
+                      </div>
                     )}
-                  </tr>
+                  </div>
                 )
               })}
-            </tbody>
-          </table>
+            </div>
+          </div>
         )}
       </div>
     </div>

@@ -1,16 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { AlertRule, AlertRuleType, Network } from '@/types'
 import { useState, useEffect, useRef, type ChangeEvent } from 'react'
-import { AlertRule, AlertRuleType } from '@/types'
+import { AlertRule, AlertRuleType, Network } from '@/types'
 import { formatRuleSummary } from '@/lib/format'
 import { parseRulesToml } from '@/lib/tomlRules'
 import { HORIZON_URLS } from '@/lib/stellar'
 import { MAX_TEMPLATE_NAME_LENGTH } from '@/lib/constants'
 import AlertRuleBadge from './AlertRuleBadge'
 import { fetchContractFunctions } from '@/lib/api'
-import type { Network } from '@/types'
 import {
   getRuleTemplates,
   saveRuleTemplate,
@@ -36,12 +33,7 @@ const RULE_EXAMPLES: Record<AlertRuleType, string> = {
   'FunctionCalled': 'Alert when a specific function is called',
   'AdminFunctionCalled': 'Alert when admin functions are called',
   'TransactionFailed': 'Alert on failed transactions',
-  'HighFee': 'Alert when a transaction fee exceeds threshold',
-  AnyTransaction: 'Alert on every transaction',
-  LargeTransfer: 'Alert when transfer amount exceeds threshold',
-  FunctionCalled: 'Alert when a specific function is called',
-  AdminFunctionCalled: 'Alert when admin functions are called',
-  TransactionFailed: 'Alert on failed transactions',
+  HighFee: 'Alert when a transaction fee exceeds threshold',
   SorobanInvocation: 'Alert on any Soroban contract invocation',
   InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
   SourceAccountMatch: 'Alert when a transaction originates from a specific source account',
@@ -477,17 +469,6 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     setDecimalsLoading(false)
   }
 
-  // Dry-run evaluation against recent transactions is not implemented yet;
-  // keep the hook point stubbed so the UI doesn't offer a non-functional
-  // action (out of scope for #626).
-  function isDraftTestable(): boolean {
-    return false
-  }
-
-  function handleTestRule() {
-    // no-op: see isDraftTestable above
-  }
-
   function startEdit(index: number) {
     const rule = rules[index]
     setDraft(rule)
@@ -665,6 +646,8 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
     if (draft.type === 'FunctionCalled') return !!draft.function_name?.trim()
     if (draft.type === 'AdminFunctionCalled') return (draft.function_names?.length ?? 0) > 0
     return true
+  }
+
   // Import rules from a txwatch-core TOML config (#646)
   const [importMessage, setImportMessage] = useState<string | null>(null)
   const tomlInputRef = useRef<HTMLInputElement>(null)
@@ -1119,50 +1102,27 @@ export default function RuleBuilder({ rules, onChange, onRulesChanged, contractI
         </div>
       )}
 
-      {/* Load Templates */}
-      {templates.length > 0 && (
-        <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-medium text-zinc-300">Rule Templates ({templates.length})</h4>
-            <button
-              onClick={() => setSelectedTemplateId(selectedTemplateId ? null : templates[0]?.id || null)}
-              className="text-xs text-indigo-400 hover:text-indigo-300"
-            >
-              {selectedTemplateId ? 'Show Less' : 'View All'}
-            </button>
-          </div>
-          <h4 className="text-sm font-medium text-zinc-300">
-            Rule Templates ({templates.length})
-          </h4>
-          <div className="flex flex-wrap gap-2">
-            {(selectedTemplateId ? templates : templates.slice(0, 3)).map((template) => (
-              <button
-                key={template.id}
-                onClick={() => loadTemplate(template.id)}
-                className="flex items-center gap-2 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-300 hover:bg-zinc-700 hover:border-zinc-600 transition-colors"
-              >
-                <span className="font-medium text-zinc-100">{template.name}</span>
-                <span className="text-xs text-zinc-500">
-                  {template.rules.length} rule{template.rules.length !== 1 ? 's' : ''}
-                </span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    deleteTemplate(template.id)
-                  }}
-                  className="text-zinc-600 hover:text-red-400 ml-1"
-                  aria-label="Delete template"
-                >
-                  <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M6 18L18 6M6 6l12 12"
-                    />
-                  </svg>
-                </button>
-              </button>
+      {/* Template selector */}
+      <div className="bg-zinc-800/50 border border-zinc-700 rounded-lg p-4 space-y-3">
+        <h4 className="text-sm font-medium text-zinc-300">Rule Templates ({templates.length})</h4>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <label htmlFor="template-select" className="sr-only">
+            Load a rule template
+          </label>
+          <select
+            id="template-select"
+            value={selectedTemplateId ?? ''}
+            onChange={(e) => setSelectedTemplateId(e.target.value || null)}
+            disabled={templates.length === 0}
+            className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <option value="">
+              {templates.length === 0 ? 'No templates saved yet' : 'Select a template…'}
+            </option>
+            {templates.map((template) => (
+              <option key={template.id} value={template.id}>
+                {template.name} ({template.rules.length} rule{template.rules.length !== 1 ? 's' : ''})
+              </option>
             ))}
           </select>
           <button

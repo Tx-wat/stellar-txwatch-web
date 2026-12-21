@@ -297,4 +297,3 @@ function loadAllAlerts(): AlertPayload[] {
     return []
   }
 }
-}

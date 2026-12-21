@@ -316,9 +316,6 @@ export async function sendTestWebhook(
   timeoutOrSignal: number | AbortSignal = 10000,
   signers?: string[]
 ): Promise<TestWebhookResult> {
-  signal?: AbortSignal,
-  signers?: string[]
-): Promise<{ status: number; ok: boolean }> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -332,16 +329,18 @@ export async function sendTestWebhook(
       'TEST_HASH_0000000000000000000000000000000000000000000000000000000000000000',
     timestamp: Date.now(),
     horizon_link: `${HORIZON_URLS[network]}/transactions/test`,
+    ...(signers && signers.length > 0 ? { signers } : {}),
   }
 
-  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  // A number is a timeout in milliseconds; an AbortSignal lets the caller cancel the request.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
-  let requestSignal = signal
-
-  if (!requestSignal) {
+  let requestSignal: AbortSignal
+  if (typeof timeoutOrSignal === 'number') {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), 10000)
+    timeoutId = setTimeout(() => controller.abort(), timeoutOrSignal)
     requestSignal = controller.signal
+  } else {
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -354,7 +353,6 @@ export async function sendTestWebhook(
     if (!res.ok) {
       throw new Error(`Webhook returned ${res.status}`)
     }
-    return { status: res.status, ok: res.ok }
     let bodyPreview = ''
     try {
       const text = await res.text()

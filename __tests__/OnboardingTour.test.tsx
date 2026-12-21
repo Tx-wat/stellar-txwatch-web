@@ -82,14 +82,16 @@ describe('OnboardingTour', () => {
     expect(pushMock).toHaveBeenCalledWith('/contracts/new')
   })
 
-  it('does not navigate between steps that share a dynamic route', () => {
+  it('does not navigate to dynamic routes, which need a contract id', () => {
     mountTargets()
-    pathname = '/contracts/[id]'
     render(<OnboardingTour />)
 
-    // Step 2 (/contracts/[id]) -> step 3 (/contracts/[id]): dynamic route, no push.
-    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(pushMock).not.toHaveBeenCalled()
+    // Step 0 -> 1 navigates to /contracts/new (concrete).
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    // Step 1 -> 2 targets /contracts/[id] (dynamic), so no push.
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(pushMock).toHaveBeenCalledTimes(1)
+    expect(pushMock).not.toHaveBeenCalledWith('/contracts/[id]')
   })
 
   it('skip marks the tour completed without walking steps', () => {

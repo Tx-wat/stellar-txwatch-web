@@ -452,37 +452,6 @@ describe('addAlert alias', () => {
     expect(getAlerts('c1').map((a) => a.id)).toEqual(['a1'])
   })
 })
-    };
-
-    migrateStorage(migrations, 3);
-
-    expect(callOrder).toEqual([1, 2, 3]);
-    expect(migrations[1]).toHaveBeenCalledTimes(1);
-    expect(migrations[2]).toHaveBeenCalledTimes(1);
-    expect(migrations[3]).toHaveBeenCalledTimes(1);
-  });
-
-  it('skips missing migration for a version gracefully', () => {
-    localStorageMock.setItem(STORAGE_VERSION_KEY, '0');
-    const callOrder: number[] = [];
-    const migrations: Record<number, () => void> = {
-      1: vi.fn(() => callOrder.push(1)),
-      // version 2 is missing
-      3: vi.fn(() => callOrder.push(3)),
-    };
-
-    expect(() => migrateStorage(migrations, 3)).not.toThrow();
-    expect(callOrder).toEqual([1, 3]);
-  });
-
-  it('sets storage version to CURRENT_STORAGE_VERSION after migration', () => {
-    localStorageMock.setItem(STORAGE_VERSION_KEY, '0');
-    const migration1 = vi.fn();
-    migrateStorage({ 1: migration1 });
-
-    expect(localStorageMock.getItem(STORAGE_VERSION_KEY)).toBe(CURRENT_STORAGE_VERSION.toString());
-  });
-});
 
 
 describe('migrateToV2 — runs only once', () => {

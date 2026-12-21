@@ -183,14 +183,13 @@ export function countByNetwork(contracts: WatchedContract[]): Record<NetworkFilt
   return counts
 }
 
+export const SEARCH_DEBOUNCE_MS = 200
+
 export function useContractListState(
   contracts: WatchedContract[],
   initialSearch = '',
   lastAlertTimes: Record<string, number> = {}
 ) {
-export const SEARCH_DEBOUNCE_MS = 200
-
-export function useContractListState(contracts: WatchedContract[], initialSearch = '') {
   const [state, dispatch] = useReducer(contractListReducer, initialSearch, createInitialState)
   const [debouncedSearch, setDebouncedSearch] = useState(state.search)
   const [isSearchPending, setIsSearchPending] = useState(false)

@@ -480,9 +480,6 @@ export default function NewContractPage() {
   }
 
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter?.getNetwork) return
-    try {
-      const walletNetwork = await window.freighter.getNetwork()
     try {
       const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
