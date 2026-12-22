@@ -123,7 +123,7 @@ export default function ActiveRulesList({ rules, contractId }: ActiveRulesListPr
                 data-rule-type={rule.type}
               >
                 <div className="flex items-center gap-2 flex-wrap">
-                  <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
+                  <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} minSigners={rule.min_signers} />
                   {rule.name && (
                     <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
                   )}

@@ -13,6 +13,7 @@ export const AlertRuleTypeSchema = z.enum([
   'SorobanInvocation',
   'InsufficientFunds',
   'SourceAccountMatch',
+  'MultiSigThreshold',
   'TimeWindow',
   'LedgerSequenceRange',
 ])
@@ -37,6 +38,8 @@ export const AlertRuleSchema = z
     function_name: z.string().optional(),
     // SourceAccountMatch
     source_account: z.string().optional(),
+    // MultiSigThreshold
+    min_signers: z.number().optional(),
     // TimeWindow
     hours_utc: z.array(z.number()).optional(),
     weekdays: z.array(z.number()).optional(),

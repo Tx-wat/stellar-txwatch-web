@@ -8,6 +8,7 @@ import FunctionCalledEditor from '@/components/rules/FunctionCalledEditor'
 import AdminFunctionCalledEditor from '@/components/rules/AdminFunctionCalledEditor'
 import SourceAccountMatchEditor from '@/components/rules/SourceAccountMatchEditor'
 import TimeWindowEditor from '@/components/rules/TimeWindowEditor'
+import MultiSigThresholdEditor from '@/components/rules/MultiSigThresholdEditor'
 import { RULE_EDITOR_REGISTRY } from '@/components/rules/registry'
 
 const baseCtx = {
@@ -65,11 +66,27 @@ describe('Rule editor components (registry extraction)', () => {
     expect(screen.getByPlaceholderText('e.g. 0, 1, 2, 3, 4')).toBeInTheDocument()
   })
 
+  it('MultiSigThresholdEditor renders the signer-count input and updates the draft', () => {
+    const updateDraft = vi.fn()
+    render(<MultiSigThresholdEditor draft={{ type: 'MultiSigThreshold' }} updateDraft={updateDraft} ctx={baseCtx} />)
+    const input = screen.getByPlaceholderText('e.g. 2')
+    fireEvent.change(input, { target: { value: '3' } })
+    expect(updateDraft).toHaveBeenCalledWith({ min_signers: 3 })
+  })
+
+  it('MultiSigThresholdEditor clears the signer count back to undefined', () => {
+    const updateDraft = vi.fn()
+    render(<MultiSigThresholdEditor draft={{ type: 'MultiSigThreshold', min_signers: 2 }} updateDraft={updateDraft} ctx={baseCtx} />)
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2'), { target: { value: '' } })
+    expect(updateDraft).toHaveBeenCalledWith({ min_signers: undefined })
+  })
+
   it('registry maps every rule type and exposes editors for parameterized types', () => {
     expect(Object.keys(RULE_EDITOR_REGISTRY)).toEqual(
-      expect.arrayContaining(['AnyTransaction', 'LargeTransfer', 'FunctionCalled', 'AdminFunctionCalled', 'TransactionFailed', 'HighFee', 'SorobanInvocation', 'InsufficientFunds', 'SourceAccountMatch', 'TimeWindow'])
+      expect.arrayContaining(['AnyTransaction', 'LargeTransfer', 'FunctionCalled', 'AdminFunctionCalled', 'TransactionFailed', 'HighFee', 'SorobanInvocation', 'InsufficientFunds', 'SourceAccountMatch', 'MultiSigThreshold', 'TimeWindow'])
     )
     expect(RULE_EDITOR_REGISTRY.LargeTransfer.Editor).toBeTruthy()
+    expect(RULE_EDITOR_REGISTRY.MultiSigThreshold.Editor).toBeTruthy()
     expect(RULE_EDITOR_REGISTRY.AnyTransaction.Editor).toBeNull()
   })
 })

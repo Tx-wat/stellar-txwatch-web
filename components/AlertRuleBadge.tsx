@@ -9,7 +9,12 @@ interface AlertRuleBadgeProps {
   asset?: string
   /** Optional user-supplied rule name, prefixed onto the tooltip when present. */
   name?: string
+  /** Optional MultiSigThreshold min_signers, used to parameterise the tooltip. */
+  minSigners?: number
 }
+
+const UNKNOWN_STYLE = 'bg-zinc-700/40 text-zinc-300 border-zinc-600'
+const UNKNOWN_DESCRIPTION = 'Unrecognised alert rule type'
 
 export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   LargeTransfer: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
@@ -19,8 +24,9 @@ export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   TransactionFailed: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
   HighFee: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
   SorobanInvocation: 'bg-violet-500/20 text-violet-400 border-violet-500/30',
-  InsufficientFunds: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  InsufficientFunds: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
   SourceAccountMatch: 'bg-teal-500/20 text-teal-400 border-teal-500/30',
+  MultiSigThreshold: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
   TimeWindow: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
   LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
 }
@@ -35,6 +41,7 @@ export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   SorobanInvocation: 'Soroban Invoke',
   InsufficientFunds: 'Insufficient Funds',
   SourceAccountMatch: 'Source Account',
+  MultiSigThreshold: 'MultiSig Threshold',
   TimeWindow: 'Time Window',
   LedgerSequenceRange: 'Ledger Range',
 }
@@ -49,16 +56,21 @@ const descriptions: Record<AlertRuleType, string> = {
   SorobanInvocation: 'Alert on any Soroban contract invocation',
   InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
   SourceAccountMatch: 'Alert when a transaction originates from a specific account',
+  MultiSigThreshold:
+    'Alert when a transaction envelope carries more signers than the configured threshold',
   TimeWindow: 'Alert only when transactions occur within specified hours or days',
-  LedgerSequenceRange: "Alert when the transaction's ledger sequence falls within a configured range",
+  LedgerSequenceRange:
+    "Alert when the transaction's ledger sequence falls within a configured range",
 }
 
 let tooltipIdCounter = 0
 
-export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProps) {
+export default function AlertRuleBadge({ type, asset, name, minSigners }: AlertRuleBadgeProps) {
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipId] = useState(() => `alert-rule-tooltip-${++tooltipIdCounter}`)
 
+  const labels = ALERT_RULE_BADGE_LABELS
+  const styles = ALERT_RULE_BADGE_STYLES
   const known = Object.prototype.hasOwnProperty.call(labels, type)
   const label = known ? labels[type] : String(type)
   const style = known ? styles[type] : UNKNOWN_STYLE
@@ -66,7 +78,9 @@ export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProp
     ? UNKNOWN_DESCRIPTION
     : type === 'LargeTransfer' && asset
       ? 'Alert when a transfer exceeds the specified token threshold'
-      : descriptions[type]
+      : type === 'MultiSigThreshold' && minSigners !== undefined
+        ? `Alert when a transaction envelope carries more than ${minSigners} signers`
+        : descriptions[type]
   const description = name ? `"${name}" — ${baseDescription}` : baseDescription
 
   return (
@@ -75,13 +89,13 @@ export default function AlertRuleBadge({ type, asset, name }: AlertRuleBadgeProp
         tabIndex={0}
         role="img"
         aria-describedby={tooltipId}
-        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${ALERT_RULE_BADGE_STYLES[type]}`}
+        className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border cursor-help focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${style}`}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
         onFocus={() => setShowTooltip(true)}
         onBlur={() => setShowTooltip(false)}
       >
-        {ALERT_RULE_BADGE_LABELS[type]}
+        {label}
       </span>
       {showTooltip && (
         <div

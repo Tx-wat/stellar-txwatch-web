@@ -289,6 +289,7 @@ export default function RuleBuilder({
       if (newRule.type === 'SourceAccountMatch') {
         return newRule.source_account === rule.source_account
       }
+      if (newRule.type === 'MultiSigThreshold') return newRule.min_signers === rule.min_signers
       if (newRule.type === 'TimeWindow') {
         return (
           (newRule.hours_utc ?? []).slice().sort().join(',') ===
@@ -384,6 +385,17 @@ export default function RuleBuilder({
       }
       if (!G_ADDRESS_REGEX.test(draft.source_account.trim())) {
         setError('Enter a valid Stellar G-address (starts with G, 56 characters)')
+        return false
+      }
+    }
+    if (draft.type === 'MultiSigThreshold') {
+      const minSigners = draft.min_signers
+      if (minSigners === undefined || minSigners === null || isNaN(minSigners)) {
+        setError('Enter a valid signer count')
+        return false
+      }
+      if (minSigners < 1 || !Number.isInteger(minSigners)) {
+        setError('Minimum signers must be at least 1')
         return false
       }
     }
@@ -779,7 +791,9 @@ export default function RuleBuilder({
           {liveNameError && <p className="text-xs text-red-400 mt-1">{liveNameError}</p>}
         </div>
 
-        {error && !showTemplateModal && <p className="text-xs text-red-400">{error}</p>}
+        {error && !showTemplateModal && error !== liveFunctionNameError && error !== liveThresholdError && error !== liveNameError && (
+          <p className="text-xs text-red-400">{error}</p>
+        )}
         {warning && <p className="text-xs text-amber-400">{warning}</p>}
         {specWarning && <p className="text-xs text-amber-400">{specWarning}</p>}
 
@@ -910,7 +924,7 @@ export default function RuleBuilder({
               >
                 <div className="flex items-center gap-2 flex-wrap">
                   {known ? (
-                    <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
+                    <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} minSigners={rule.min_signers} />
                   ) : (
                     <span
                       className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border bg-zinc-700/40 text-zinc-300 border-zinc-600"

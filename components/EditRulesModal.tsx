@@ -34,6 +34,14 @@ export function validateRule(rule: AlertRule): string | null {
         return 'At least one function name is required'
       }
       return null
+    case 'MultiSigThreshold':
+      if (rule.min_signers === undefined || rule.min_signers === null || isNaN(rule.min_signers)) {
+        return 'Enter a valid signer count'
+      }
+      if (rule.min_signers < 1 || !Number.isInteger(rule.min_signers)) {
+        return 'Minimum signers must be at least 1'
+      }
+      return null
     case 'AnyTransaction':
     case 'TransactionFailed':
       return null

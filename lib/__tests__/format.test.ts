@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { formatDate, formatDateTime, formatRuleSummary } from '../format'
+import { formatDate, formatDateTime, formatRuleSummary, exportRulesToToml } from '../format'
 import { truncateId } from '../stellar'
 import { AlertRule } from '@/types'
 
@@ -137,6 +137,16 @@ describe('formatRuleSummary', () => {
     expect(formatRuleSummary(rule)).toBe('> 100000 stroops')
   })
 
+  it('formats MultiSigThreshold with its computed label', () => {
+    const rule: AlertRule = { type: 'MultiSigThreshold', min_signers: 2 }
+    expect(formatRuleSummary(rule)).toBe('MultiSigThreshold(>2 signers)')
+  })
+
+  it('falls back to the bare type name for MultiSigThreshold without min_signers', () => {
+    const rule: AlertRule = { type: 'MultiSigThreshold' }
+    expect(formatRuleSummary(rule)).toBe('MultiSigThreshold')
+  })
+
   it('covers every AlertRuleType variant', () => {
     const types: AlertRule['type'][] = [
       'LargeTransfer',
@@ -149,6 +159,13 @@ describe('formatRuleSummary', () => {
     for (const type of types) {
       expect(formatRuleSummary({ type })).toBeTypeOf('string')
     }
+  })
+})
+
+describe('exportRulesToToml', () => {
+  it('exports MultiSigThreshold with min_signers', () => {
+    const rule: AlertRule = { type: 'MultiSigThreshold', min_signers: 2 }
+    expect(exportRulesToToml([rule])).toBe('[[rules]]\ntype = "MultiSigThreshold"\nmin_signers = 2\n')
   })
 })
 

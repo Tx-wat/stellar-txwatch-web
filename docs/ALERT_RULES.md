@@ -253,6 +253,22 @@ A `LargeTransfer` rule comes in one of two mutually exclusive forms:
 
 ---
 
+## MultiSigThreshold
+
+**When it fires:** when the transaction envelope carries **more than** `min_signers` decorated signature entries. The dashboard shows the rule as `MultiSigThreshold(>2 signers)` for `min_signers = 2`.
+
+**Fields:** `min_signers` (number, required) — whole number greater than 0. These are signatures attached to the submitted envelope, not a count of all signers configured on the Stellar account. For fee-bump transactions, signatures on both the outer fee-bump envelope and the inner transaction envelope are counted. Transactions with missing or invalid `envelope_xdr` do not match.
+
+**Validation:** `min_signers` must be a whole number of at least 1 (*Enter a valid signer count* / *Minimum signers must be at least 1*).
+
+**Example rule:**
+
+```json
+{ "type": "MultiSigThreshold", "min_signers": 2 }
+```
+
+---
+
 ## Edge cases
 
 ### A failed transaction that calls a watched function
@@ -301,4 +317,5 @@ The **Test** button sends a mock payload with `rule_triggered: "AnyTransaction"`
 | `LargeTransfer` | `threshold` | Number, `> 0` (token form) | *Enter a valid threshold* / *Threshold must be greater than 0* |
 | `FunctionCalled` | `function_name` | Non-empty, `^[a-zA-Z_][a-zA-Z0-9_]*$` | *Enter a function name* / *Function name must start with a letter or underscore…* |
 | `AdminFunctionCalled` | `function_names` | At least one non-empty name | *Enter at least one function name* |
+| `MultiSigThreshold` | `min_signers` | Whole number, `>= 1` | *Enter a valid signer count* / *Minimum signers must be at least 1* |
 | Any | (whole rule) | No exact duplicate on add | *This rule already exists* |

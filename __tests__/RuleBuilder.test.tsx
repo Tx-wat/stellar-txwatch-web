@@ -492,6 +492,75 @@ describe('RuleBuilder', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  // ── MultiSigThreshold (issue #730) ──────────────────────────────────────────
+
+  it('lists MultiSigThreshold and shows the signer-count input with fee-bump helper text', () => {
+    render(<Harness />)
+    expect(screen.getByRole('option', { name: /MultiSigThreshold/ })).toBeInTheDocument()
+    selectType('MultiSigThreshold')
+    expect(screen.getByPlaceholderText('e.g. 2')).toBeInTheDocument()
+    expect(screen.getByText(/fee-bump transactions signatures on both the outer/)).toBeInTheDocument()
+  })
+
+  it('errors when MultiSigThreshold has no signer count', () => {
+    render(<Harness />)
+    selectType('MultiSigThreshold')
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a valid signer count')).toBeInTheDocument()
+  })
+
+  it('rejects a MultiSigThreshold signer count below 1', () => {
+    render(<Harness />)
+    selectType('MultiSigThreshold')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Minimum signers must be at least 1')).toBeInTheDocument()
+  })
+
+  it('rejects a fractional MultiSigThreshold signer count when editing', () => {
+    const onChange = vi.fn()
+    render(<Harness initial={[{ type: 'MultiSigThreshold', min_signers: 1.5 }]} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /edit rule/i }))
+    fireEvent.click(screen.getByRole('button', { name: /update rule/i }))
+    expect(screen.getByText('Minimum signers must be at least 1')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('adds a valid MultiSigThreshold rule and shows the computed label', () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    selectType('MultiSigThreshold')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2'), { target: { value: '2' } })
+    expect(screen.getByText('MultiSigThreshold(>2 signers)')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenCalledWith([{ type: 'MultiSigThreshold', min_signers: 2 }])
+    expect(screen.getByText('MultiSigThreshold(>2 signers)')).toBeInTheDocument()
+    expect(screen.getByText('MultiSig Threshold')).toBeInTheDocument()
+  })
+
+  it('populates the MultiSigThreshold draft when editing and replaces it on update', () => {
+    const onChange = vi.fn()
+    render(<Harness initial={[{ type: 'MultiSigThreshold', min_signers: 2 }]} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /edit rule/i }))
+    expect(screen.getByRole('combobox', { name: 'Rule type' })).toHaveValue('MultiSigThreshold')
+    expect(screen.getByPlaceholderText('e.g. 2')).toHaveValue(2)
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /update rule/i }))
+    expect(onChange).toHaveBeenCalledWith([{ type: 'MultiSigThreshold', min_signers: 3 }])
+    expect(screen.getByText('MultiSigThreshold(>3 signers)')).toBeInTheDocument()
+    expect(screen.queryByText('MultiSigThreshold(>2 signers)')).not.toBeInTheDocument()
+  })
+
+  it('warns on duplicate MultiSigThreshold rules with the same signer count', () => {
+    const onChange = vi.fn()
+    render(<Harness initial={[{ type: 'MultiSigThreshold', min_signers: 2 }]} onChange={onChange} />)
+    selectType('MultiSigThreshold')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 2'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('This rule already exists')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   // ── Shared flows ────────────────────────────────────────────────────────────
 
   it('warns on duplicate rules and does not add them', () => {
@@ -574,7 +643,9 @@ describe('RuleBuilder', () => {
   })
 
   it('round-trips an unsupported rule byte-equal while adding and removing other rules', () => {
-    const unsupported = { type: 'MultiSigThreshold', signers: ['A', 'B'], min_sign: 2 } as unknown as AlertRule
+    // MultiSigThreshold is supported since #730; use a still-unsupported core
+    // rule type (FunctionCallCount) as the preserved-as-is example instead.
+    const unsupported = { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 } as unknown as AlertRule
     const onChange = vi.fn()
     render(
       <Harness

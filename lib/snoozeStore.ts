@@ -94,6 +94,7 @@ export function ruleSnoozeKey(rule: AlertRule): string {
     function_name: rule.function_name ?? null,
     function_names: rule.function_names ?? null,
     source_account: rule.source_account ?? null,
+    min_signers: rule.min_signers ?? null,
     hours_utc: rule.hours_utc ?? null,
     weekdays: rule.weekdays ?? null,
     wrap_rule: rule.wrap_rule ?? null,
