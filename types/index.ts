@@ -24,6 +24,17 @@ export interface NotificationEventToggles {
   deliveryFailed: boolean
 }
 
+/** User-tunable alert retention/quota bounds. Unset fields fall back to the
+ *  compile-time defaults in lib/constants.ts. */
+export interface RetentionSettings {
+  /** Days to keep an alert before it's pruned. */
+  retentionDays?: number
+  /** Max stored alerts kept per contract. */
+  perContractCap?: number
+  /** Percentage (0-100) of the storage quota at which aggressive pruning kicks in. */
+  quotaBudgetPercent?: number
+}
+
 export interface AppSettings {
   explorer: ExplorerId
   soundNotification: boolean
@@ -34,6 +45,10 @@ export interface AppSettings {
   pushNotification?: boolean
   /** Per-event browser notification opt-ins. Defaults preserve legacy pushNotification behavior. */
   notificationEvents?: NotificationEventToggles
+  apiKeyStorageMode?: 'local' | 'session'
+  streamTokenStorageMode?: 'local' | 'session'
+  /** User-tunable retention/quota overrides. Absent means "use the compile-time defaults". */
+  retention?: RetentionSettings
 }
 
 /** Alert rule configuration for monitoring contract events.
@@ -116,6 +131,11 @@ export interface WatchedContract {
 export type DeliveryStatus = 'delivered' | 'retrying' | 'failed'
 
 export interface AlertPayload {
+  /** Stable identity derived from the core idempotency key
+   *  ({contract_id}:{transaction_hash}:{rule_type}). Always present on alerts
+   *  added via addAlert() or backfilled by the v4 migration; used for
+   *  dedupe, delivery-status upserts, and React list keys. */
+  id: string
   /** User-defined contract label */
   label: string
   /** Soroban contract ID */

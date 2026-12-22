@@ -6,6 +6,8 @@ import {
   deleteContract,
   getAlerts,
   getAllAlerts,
+  getAllAlertsSnapshot as getAllAlertsSnapshotFromStorage,
+  getContractsSnapshot as getContractsSnapshotFromStorage,
   getLastAlertTimes,
   addAlert,
   getTodayAlertCount,
@@ -34,6 +36,14 @@ export interface StorageAdapter {
   getTodayAlertCount(): Promise<number>
   /** Notifies on any change to contracts or alerts. Returns an unsubscribe function. */
   subscribe(listener: StorageListener): () => void
+  /**
+   * Synchronous, reference-stable reads for useSyncExternalStore-based hooks
+   * (#747). Additive to the adapter contract above — existing async methods
+   * are unchanged. A backend-backed adapter would satisfy these from its own
+   * local cache rather than a real network round-trip.
+   */
+  getContractsSnapshot(): WatchedContract[]
+  getAllAlertsSnapshot(): AlertPayload[]
 }
 
 export class LocalStorageAdapter implements StorageAdapter {
@@ -81,6 +91,14 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   async getTodayAlertCount() {
     return getTodayAlertCount()
+  }
+
+  getContractsSnapshot() {
+    return getContractsSnapshotFromStorage()
+  }
+
+  getAllAlertsSnapshot() {
+    return getAllAlertsSnapshotFromStorage()
   }
 
   subscribe(listener: StorageListener) {

@@ -12,6 +12,7 @@ import {
 } from '@/lib/credentialStorage'
 import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
+import { runMaintenance, MaintenanceReport } from '@/lib/storageMaintenance'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
@@ -47,6 +48,14 @@ export default function SettingsPage() {
   const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
   const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
 
+  // Retention settings (#750) — unset fields fall back to lib/constants.ts defaults.
+  const [retentionDaysInput, setRetentionDaysInput] = useState(String(ALERTS_RETENTION_DAYS))
+  const [perContractCapInput, setPerContractCapInput] = useState(String(MAX_ALERTS_PER_CONTRACT))
+  const [quotaBudgetPercentInput, setQuotaBudgetPercentInput] = useState(
+    String(Math.round(STORAGE_CRITICAL_RATIO * 100))
+  )
+  const [retentionError, setRetentionError] = useState<string | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
   // Hydrate stored key and settings on client mount
@@ -66,6 +75,15 @@ export default function SettingsPage() {
     const ev = settings.notificationEvents
     setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
     setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (settings.retention?.retentionDays) {
+      setRetentionDaysInput(String(settings.retention.retentionDays))
+    }
+    if (settings.retention?.perContractCap) {
+      setPerContractCapInput(String(settings.retention.perContractCap))
+    }
+    if (settings.retention?.quotaBudgetPercent) {
+      setQuotaBudgetPercentInput(String(settings.retention.quotaBudgetPercent))
+    }
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
     } else {
@@ -159,6 +177,29 @@ export default function SettingsPage() {
     setExplorerState(id)
     saveSettings({ explorer: id })
     setToast({ message: 'Explorer preference saved', type: 'success' })
+  }
+
+  function handleSaveRetention() {
+    const retentionDays = Number(retentionDaysInput)
+    const perContractCap = Number(perContractCapInput)
+    const quotaBudgetPercent = Number(quotaBudgetPercentInput)
+
+    if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+      setRetentionError('Retention days must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(perContractCap) || perContractCap <= 0) {
+      setRetentionError('Per-contract cap must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(quotaBudgetPercent) || quotaBudgetPercent <= 0 || quotaBudgetPercent > 100) {
+      setRetentionError('Quota budget must be a percentage between 1 and 100.')
+      return
+    }
+
+    setRetentionError(null)
+    saveSettings({ retention: { retentionDays, perContractCap, quotaBudgetPercent } })
+    setToast({ message: 'Retention settings saved', type: 'success' })
   }
 
   if (!mounted) return null
@@ -558,6 +599,71 @@ export default function SettingsPage() {
             </label>
             <p className="text-xs text-zinc-500">
               Browser notifications are sent only for enabled event types and only when permission is granted.
+            </p>
+          </div>
+        </div>
+
+        {/* Alert retention card (#750) */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Alert Retention</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Controls how long alerts are kept and how many are kept per contract. Leave the
+              defaults in place unless you're running into storage limits.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Retention (days)</span>
+              <input
+                type="number"
+                min={1}
+                value={retentionDaysInput}
+                onChange={(e) => setRetentionDaysInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert retention in days"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Max alerts per contract</span>
+              <input
+                type="number"
+                min={1}
+                value={perContractCapInput}
+                onChange={(e) => setPerContractCapInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Maximum alerts per contract"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Quota budget (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={quotaBudgetPercentInput}
+                onChange={(e) => setQuotaBudgetPercentInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Storage quota budget percentage before aggressive pruning"
+              />
+            </label>
+          </div>
+
+          {retentionError && (
+            <p className="text-sm text-red-400" role="alert">{retentionError}</p>
+          )}
+
+          <div>
+            <button
+              type="button"
+              onClick={handleSaveRetention}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+            >
+              Save retention settings
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Takes effect immediately — existing alerts are re-pruned to the new bounds.
             </p>
           </div>
         </div>
