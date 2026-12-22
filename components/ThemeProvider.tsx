@@ -1,6 +1,7 @@
 'use client'
 
 import React, { createContext, useContext, useEffect, useState } from 'react'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 type Theme = 'dark' | 'light'
 
@@ -11,7 +12,7 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
-const STORAGE_KEY = 'txwatch_theme'
+const STORAGE_KEY = STORAGE_KEYS.THEME
 
 export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext)

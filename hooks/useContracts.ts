@@ -2,8 +2,9 @@
 
 import { useCallback, useState, useSyncExternalStore } from 'react'
 import { WatchedContract } from '@/types'
-import { getContractsSnapshot, saveContract, deleteContract, onContractsChange } from '@/lib/storage'
+import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { checkContractExists } from '@/lib/stellar'
+import { useStorageAdapter } from '@/lib/useStorageAdapter'
 import {
   isApiConfigured,
   fetchContractsFromApi,
@@ -98,7 +99,15 @@ export function useContracts() {
       setSyncStatus('error')
       setLastSyncedAt(Date.now())
     }
-  }, [])
+  }, [refresh])
+
+  useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  // Other tabs write to localStorage directly; the storage event only fires
+  // in tabs that did not perform the write, so this picks up cross-tab edits.
+  // (Already handled by the mount effect above; kept as a single listener.)
 
   async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)

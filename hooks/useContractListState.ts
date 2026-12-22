@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { WatchedContract, Network } from '@/types'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 export type ViewMode = 'flat' | 'grouped'
 export type NetworkFilter = 'all' | Network
-export type SortOption = 'newest' | 'oldest' | 'label-asc' | 'label-desc' | 'rule-count-desc' | 'last-alert'
+export type SortOption =
+  | 'newest'
+  | 'oldest'
+  | 'label-asc'
+  | 'label-desc'
+  | 'rule-count-desc'
+  | 'last-alert'
+  | 'severity-mix'
 
 export const PAGE_SIZE = 12
 
-const SORT_STORAGE_KEY = 'txwatch:contract-list-sort'
+const SORT_STORAGE_KEY = STORAGE_KEYS.CONTRACT_LIST_SORT
 const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc', 'rule-count-desc', 'last-alert']
 
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).
@@ -156,7 +164,8 @@ export function filterContracts(
 export function sortContractList(
   contracts: WatchedContract[],
   sortBy: SortOption,
-  lastAlertTimes: Record<string, number> = {}
+  lastAlertTimes: Record<string, number> = {},
+  severityMix: Record<string, SeverityMix> = {}
 ): WatchedContract[] {
   const sorted = [...contracts]
   switch (sortBy) {
@@ -176,6 +185,19 @@ export function sortContractList(
       return sorted.sort((a, b) => {
         const diff = (lastAlertTimes[b.contract_id] ?? 0) - (lastAlertTimes[a.contract_id] ?? 0)
         return diff !== 0 ? diff : b.created_at - a.created_at
+      })
+    // Most critical alerts first (count, then share of critical), then label and id for stable ties.
+    case 'severity-mix':
+      return sorted.sort((a, b) => {
+        const am = severityMix[a.contract_id] ?? { critical: 0, total: 0 }
+        const bm = severityMix[b.contract_id] ?? { critical: 0, total: 0 }
+        if (bm.critical !== am.critical) return bm.critical - am.critical
+        const aShare = am.total > 0 ? am.critical / am.total : 0
+        const bShare = bm.total > 0 ? bm.critical / bm.total : 0
+        if (bShare !== aShare) return bShare - aShare
+        const labelDiff = a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+        if (labelDiff !== 0) return labelDiff
+        return a.id.localeCompare(b.id)
       })
     case 'newest':
     default:
@@ -216,14 +238,14 @@ export function countByNetwork(contracts: WatchedContract[]): Record<NetworkFilt
   return counts
 }
 
+export const SEARCH_DEBOUNCE_MS = 200
+
 export function useContractListState(
   contracts: WatchedContract[],
   initialSearch = '',
-  lastAlertTimes: Record<string, number> = {}
+  lastAlertTimes: Record<string, number> = {},
+  severityMix: Record<string, SeverityMix> = {}
 ) {
-export const SEARCH_DEBOUNCE_MS = 200
-
-export function useContractListState(contracts: WatchedContract[], initialSearch = '') {
   const [state, dispatch] = useReducer(contractListReducer, initialSearch, createInitialState)
   const [debouncedSearch, setDebouncedSearch] = useState(state.search)
   const [isSearchPending, setIsSearchPending] = useState(false)
@@ -242,8 +264,8 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
     [contracts, state.networkFilter, debouncedSearch]
   )
   const sorted = useMemo(
-    () => sortContractList(filtered, state.sortBy, lastAlertTimes),
-    [filtered, state.sortBy, lastAlertTimes]
+    () => sortContractList(filtered, state.sortBy, lastAlertTimes, severityMix),
+    [filtered, state.sortBy, lastAlertTimes, severityMix]
   )
   const totalPages = getTotalPages(sorted.length)
   const paginated = useMemo(() => paginate(sorted, state.page), [sorted, state.page])

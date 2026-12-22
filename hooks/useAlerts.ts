@@ -48,6 +48,33 @@ export function useTodayAlertCount() {
 }
 
 /**
+ * All stored alerts across every contract. Used by range-scoped dashboard
+ * selectors (lib/alertSelectors.ts) which filter/aggregate client-side.
+ */
+export function useAllAlerts() {
+  const adapter = useStorageAdapter()
+  const [alerts, setAlerts] = useState<AlertPayload[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    const refresh = async () => {
+      const next = await adapter.getAllAlerts()
+      if (!cancelled) setAlerts(next)
+    }
+    refresh()
+    const unsubscribe = adapter.subscribe((change) => {
+      if (change === 'alerts') refresh()
+    })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [adapter])
+
+  return alerts
+}
+
+/**
  * Timestamp of the most recent alert for each contract, keyed by contract_id.
  * Computed in one pass and only recomputed when alerts change.
  */

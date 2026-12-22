@@ -1,34 +1,23 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
 import {
-  CredentialStorageMode,
   getApiKey,
   setApiKey,
   clearApiKey,
   getApiKeyStorageMode,
   setApiKeyStorageMode,
+  type CredentialStorageMode,
 } from '@/lib/credentialStorage'
-import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
 import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
 import { runMaintenance, MaintenanceReport } from '@/lib/storageMaintenance'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
-import TemplateLibrary from '@/components/TemplateLibrary'
-import {
-  ALERT_SOUND_PRESETS,
-  DEFAULT_SOUND_PRESET,
-  DEFAULT_SOUND_VOLUME,
-  clampVolume,
-  normalizeSoundPreset,
-  playAlertSound,
-} from '@/lib/alertSounds'
-import {
-  ALERTS_RETENTION_DAYS,
-  MAX_ALERTS_PER_CONTRACT,
-  STORAGE_CRITICAL_RATIO,
-} from '@/lib/constants'
+import SettingsSectionNav from '@/components/SettingsSectionNav'
+import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
@@ -135,7 +124,7 @@ export default function SettingsPage() {
       : 'Move this API key to persistent local storage? It will remain after browser restarts.'
     if (!window.confirm(confirmation)) return
 
-    if (typeof setApiKeyStorageMode === 'function') setApiKeyStorageMode(mode)
+    setApiKeyStorageMode(mode)
     setApiKeyStorageModeState(mode)
     setToast({
       message: mode === 'session'
@@ -224,6 +213,8 @@ export default function SettingsPage() {
           <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
         </div>
 
+        <SettingsSectionNav />
+
         {/* API Mode banner */}
         <div className={`rounded-lg border px-4 py-3 text-sm ${
           apiConfigured
@@ -240,7 +231,7 @@ export default function SettingsPage() {
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
@@ -360,7 +351,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Explorer Preference card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="explorer" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -388,7 +379,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.
@@ -437,7 +428,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Sound Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="sound" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -513,7 +504,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Push Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="push" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -678,7 +669,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Storage diagnostics card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="diagnostics" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
             <p className="text-sm text-zinc-500 mt-1">

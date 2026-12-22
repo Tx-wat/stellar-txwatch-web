@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule, Network, ContractTag } from '@/types'
 import {
   getContract,
+  getContracts,
   deleteContract,
   getAlerts,
   saveContract,
@@ -35,6 +36,7 @@ import { useAnalytics } from '@/hooks/useAnalytics'
 import { useExplorerPreference } from '@/hooks/useExplorerPreference'
 import { useToastOptional } from '@/components/ToastProvider'
 import { useTimezoneOptional } from '@/components/TimezoneProvider'
+import { useIsOffline } from '@/hooks/useConnectivity'
 import { useContracts } from '@/hooks/useContracts'
 import SyncIndicator from '@/components/SyncIndicator'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -56,6 +58,21 @@ import TagsEditor from '@/components/TagsEditor'
 import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
 import ClearHistoryModal from '@/components/ClearHistoryModal'
+import WebhookTestHistoryPanel from '@/components/WebhookTestHistoryPanel'
+import AlertChipBar from '@/components/AlertChipBar'
+import {
+  deriveAlertChips,
+  filterAlertsByChip,
+  parseChipKey,
+  chipKey,
+  type AlertChip,
+} from '@/lib/alertChips'
+import {
+  getWebhookTestHistory,
+  recordWebhookTestOutcome,
+  pruneWebhookTestHistory,
+  type WebhookTestOutcome,
+} from '@/lib/webhookTestHistory'
 
 const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
   ssr: false,
@@ -128,6 +145,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const toast = useToastOptional()
   const addToast = toast?.addToast ?? (() => {})
   const timezone = useTimezoneOptional()
+  const offline = useIsOffline()
   const mode = timezone?.mode ?? 'local'
   const toggleMode = timezone?.toggleMode ?? (() => {})
   const tzFormatDate = timezone?.formatDate ?? formatDate
@@ -269,8 +287,11 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
   const [testLatency, setTestLatency] = useState<number | null>(null)
   const testAbortRef = useRef<AbortController | null>(null)
+  const [testHistory, setTestHistory] = useState<WebhookTestOutcome[]>([])
 
   useEffect(() => {
+    // Maintenance pass: cap stored test history and drop history for deleted contracts (#824)
+    pruneWebhookTestHistory(getContracts().map((stored) => stored.contract_id))
     const c = getContract(params.id)
     if (!c) {
       setContractNotFound(true)
@@ -401,6 +422,16 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract?.label])
 
+  useEffect(() => {
+    if (!contract) return
+    setTestHistory(getWebhookTestHistory(contract.contract_id))
+  }, [contract])
+
+  function saveTestOutcome(outcome: WebhookTestOutcome) {
+    if (!contract) return
+    setTestHistory(recordWebhookTestOutcome(contract.contract_id, outcome))
+  }
+
   async function handleTestWebhook() {
     if (!contract) return
     testAbortRef.current?.abort()
@@ -412,7 +443,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     setTestLatency(null)
     const start = performance.now()
     try {
-      const { status, ok } = await sendTestWebhook(
+      const { status, ok, bodyPreview } = await sendTestWebhook(
         contract.webhook_url,
         contract.contract_id,
         contract.network,
@@ -421,6 +452,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       const elapsed = Math.round(performance.now() - start)
       setTestLatency(elapsed)
       setTestStatusCode(status)
+      saveTestOutcome({ at: Date.now(), ok, status, latencyMs: elapsed, bodyPreview })
       if (ok) {
         setTestStatus('ok')
         addToast('Test webhook delivered successfully', 'success')
@@ -435,6 +467,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       setTestLatency(elapsed)
       setTestStatus('error')
       setTestError(err instanceof Error ? err.message : 'Request failed')
+      saveTestOutcome({
+        at: Date.now(),
+        ok: false,
+        status: null,
+        latencyMs: elapsed,
+        bodyPreview: '',
+        error: err instanceof Error ? err.message : 'Request failed',
+      })
       addToast(`Test webhook failed: ${err instanceof Error ? err.message : 'Request failed'}`, 'error')
     }
   }
@@ -774,6 +814,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
         hidden={activeTab !== 'overview'}
         className="space-y-8"
       >
+      <WebhookTestHistoryPanel outcomes={testHistory} />
+
       {/* Metadata */}
       <div className="grid sm:grid-cols-3 gap-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
@@ -787,13 +829,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                     <button
                       type="button"
                       onClick={handleTestWebhook}
-                      disabled={testStatus === 'sending'}
+                      disabled={testStatus === 'sending' || offline}
                       className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Send a test payload to this webhook endpoint"
+                      title={offline ? 'Unavailable while offline' : 'Send a test payload to this webhook endpoint'}
                       data-tour-test-webhook
                     >
                       {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
                     </button>
+                    {offline && <span className="text-xs text-zinc-500">Offline — test unavailable</span>}
                     <button
                       type="button"
                       onClick={() => { setEditingWebhook(true); setInlineWebhookUrl(contract.webhook_url); setInlineWebhookError(null) }}
@@ -1091,6 +1134,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
           </div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
+          <AlertChipBar chips={alertChips} active={activeAlertChip} onSelect={selectAlertChip} />
           <WebhookLog alerts={filteredAlerts} network={contract.network} />
         </div>
       </div>

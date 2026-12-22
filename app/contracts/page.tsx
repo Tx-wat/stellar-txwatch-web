@@ -4,13 +4,19 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
-import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
+import { getContracts, deleteContract, deleteContracts, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
+import {
+  matchesContractStatusFilter,
+  parseContractStatusFilter,
+  type ContractStatusFilter,
+} from '@/lib/contractStatus'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
+import { useAllAlertsFeed, useContractFeed } from '@/hooks/useFeedData'
+import { selectSeverityMixByContract } from '@/lib/alertSeverity'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
 import ContractListToolbar, { DisplayMode } from '@/components/ContractListToolbar'
@@ -96,8 +102,8 @@ export function handleContractGridKeyDown(
 export default function ContractsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [allContracts, setAllContracts] = useState<WatchedContract[]>([])
-  const [mounted, setMounted] = useState(false)
+  const { data: allContracts, state: contractsState, refresh: refreshContracts } = useContractFeed()
+  const mounted = contractsState !== 'loading'
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -105,8 +111,13 @@ export default function ContractsPage() {
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
+  // `?filter=` scopes the list to a registration-status bucket (see lib/contractStatus.ts).
+  const statusFilter: ContractStatusFilter | null = parseContractStatusFilter(searchParams?.get('filter'))
+  const scopedContracts = useMemo(
+    () => (statusFilter ? allContracts.filter((c) => matchesContractStatusFilter(c, statusFilter)) : allContracts),
+    [allContracts, statusFilter]
+  )
+  const list = useContractListState(scopedContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
@@ -154,7 +165,6 @@ export default function ContractsPage() {
 
   useEffect(() => {
     document.title = 'Contracts · TxWatch'
-    setAllContracts(getContracts())
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
@@ -172,7 +182,6 @@ export default function ContractsPage() {
     } catch {
       // ignore
     }
-    setMounted(true)
   }, [])
 
   // Reset infinite scroll when the filtered/sorted dataset changes
@@ -214,9 +223,13 @@ export default function ContractsPage() {
   }
 
   const handleDeleteSelected = () => {
-    deleteContracts(list.selectedIds)
+    const selectedIds = Array.from(new Set(list.selectedIds))
+    const snapshots = getContracts()
+      .filter((contract) => selectedIds.includes(contract.id))
+      .map((contract) => ({ contract, alerts: getAlerts(contract.contract_id) }))
+    deleteContracts(selectedIds)
     list.clearSelection()
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   // Downloads only the selected contracts, in the same format as the full export (#653)
@@ -250,7 +263,7 @@ export default function ContractsPage() {
       const bundle = parseShareBundle(text)
       const report = importShareBundle(bundle)
       setBundleImportResult({ imported: report.imported, skipped: report.skipped, invalid: report.invalid })
-      setAllContracts(getContracts())
+      refreshContracts()
     } catch {
       setBundleImportResult({ imported: 0, skipped: 0, invalid: 1 })
     }
@@ -262,7 +275,7 @@ export default function ContractsPage() {
     if (!file) return
     const text = await file.text()
     setImportResult(importContractsFromCsv(text))
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   if (!mounted) return null
@@ -351,6 +364,12 @@ export default function ContractsPage() {
 
   return (
     <div className="space-y-6">
+      {statusFilter && (
+        <div className="flex items-center gap-2 text-sm text-zinc-400">
+          <span>Showing: <span className="text-zinc-200">{statusFilter}</span></span>
+          <Link href="/contracts" className="text-indigo-400 hover:text-indigo-300">Clear</Link>
+        </div>
+      )}
       <ContractListToolbar
         search={list.search}
         onSearchChange={list.setSearch}
@@ -462,6 +481,37 @@ export default function ContractsPage() {
           onClearSelection={list.clearSelection}
           onDeleteSelected={handleDeleteSelected}
         />
+      )}
+
+      {undoBatch && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 shadow-lg"
+        >
+          <p className="text-sm text-zinc-300">
+            Deleted{' '}
+            <span className="text-zinc-100 font-medium">
+              {undoBatch.members.length === 1
+                ? undoBatch.members[0].contract.label
+                : `${undoBatch.members.length} contracts`}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={handleUndoBatch}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoBatch(null)}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* Recently Viewed section — shown when there are contracts and the user

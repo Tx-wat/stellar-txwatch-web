@@ -5,6 +5,8 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 import { StorageProvider } from '@/lib/StorageContext'
 import { ToastProvider } from '@/components/ToastProvider'
 import { StorageErrorBridge } from '@/components/StorageErrorBridge'
@@ -13,6 +15,7 @@ import ThemeProvider from '@/components/ThemeProvider'
 import ThemeToggle from '@/components/ThemeToggle'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
 
 export const metadata: Metadata = {
@@ -33,13 +36,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
      */
     <html lang="en" className="dark">
       <body className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-200">
-        <WebVitals />
-        <NewContractShortcut />
         <ThemeProvider>
+          <WebVitals />
+          <NewContractShortcut />
           <ToastProvider>
             <TimezoneProvider>
               <StorageProvider>
-                <StorageErrorBridge />
                 <header className="no-print border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
                   <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
                     <Link href="/" className="flex items-center gap-2 font-bold text-lg tracking-tight">
@@ -65,6 +67,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
                     <div className="flex items-center gap-3">
                       <ThemeToggle />
+                      <ConnectivityIndicator />
                       <HeaderSyncStatus />
                       <WalletStatusBadge />
                       <FreighterConnect />
