@@ -7,6 +7,7 @@ import AdminFunctionCalledEditor from './AdminFunctionCalledEditor'
 import SourceAccountMatchEditor from './SourceAccountMatchEditor'
 import TimeWindowEditor from './TimeWindowEditor'
 import LedgerSequenceRangeEditor from './LedgerSequenceRangeEditor'
+import FunctionCallCountEditor from './FunctionCallCountEditor'
 import type { RuleEditorProps } from './types'
 
 export interface RuleTypeRegistryEntry {
@@ -97,6 +98,13 @@ export const RULE_EDITOR_REGISTRY: Record<AlertRuleType, RuleTypeRegistryEntry> 
     Editor: LedgerSequenceRangeEditor,
     createEmpty: () => empty('LedgerSequenceRange'),
   },
+  FunctionCallCount: {
+    type: 'FunctionCallCount',
+    label: 'FunctionCallCount',
+    example: 'Alert when a function is called repeatedly in one transaction',
+    Editor: FunctionCallCountEditor,
+    createEmpty: () => empty('FunctionCallCount'),
+  },
 }
 
 export const RULE_TYPE_ORDER: AlertRuleType[] = [
@@ -111,6 +119,7 @@ export const RULE_TYPE_ORDER: AlertRuleType[] = [
   'SourceAccountMatch',
   'TimeWindow',
   'LedgerSequenceRange',
+  'FunctionCallCount',
 ]
 
 export function getRuleEditor(type: AlertRuleType) {

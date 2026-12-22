@@ -253,6 +253,22 @@ A `LargeTransfer` rule comes in one of two mutually exclusive forms:
 
 ---
 
+## FunctionCallCount
+
+**When it fires:** when the named function is invoked at least `min_count` times within a single transaction. Counting is per transaction, not per poll cycle: a transaction that calls the function three times counts as three, and separate transactions are never summed together. The dashboard shows the rule as `mint >= 3 calls` for `function_name = "mint"`, `min_count = 3`.
+
+**Fields:** `function_name` (string, required) — exact exported function name to count (case-sensitive, matching `FunctionCalled`); `min_count` (number, required) — minimum invocations in one transaction, whole number greater than 0.
+
+**Validation:** the function name must be non-empty (*Enter a function name*) and `min_count` must be a whole number of at least 1 (*Enter a valid call count* / *Minimum call count must be at least 1*).
+
+**Example rule:**
+
+```json
+{ "type": "FunctionCallCount", "function_name": "mint", "min_count": 3 }
+```
+
+---
+
 ## Edge cases
 
 ### A failed transaction that calls a watched function
@@ -301,4 +317,6 @@ The **Test** button sends a mock payload with `rule_triggered: "AnyTransaction"`
 | `LargeTransfer` | `threshold` | Number, `> 0` (token form) | *Enter a valid threshold* / *Threshold must be greater than 0* |
 | `FunctionCalled` | `function_name` | Non-empty, `^[a-zA-Z_][a-zA-Z0-9_]*$` | *Enter a function name* / *Function name must start with a letter or underscore…* |
 | `AdminFunctionCalled` | `function_names` | At least one non-empty name | *Enter at least one function name* |
+| `FunctionCallCount` | `function_name` | Non-empty (case-sensitive) | *Enter a function name* |
+| `FunctionCallCount` | `min_count` | Whole number, `>= 1` | *Enter a valid call count* / *Minimum call count must be at least 1* |
 | Any | (whole rule) | No exact duplicate on add | *This rule already exists* |
