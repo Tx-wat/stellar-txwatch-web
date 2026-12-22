@@ -1,50 +1,32 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey } from '@/lib/storage'
-import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  type CredentialStorageMode,
+} from '@/lib/credentialStorage'
 import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
+import { runMaintenance, MaintenanceReport } from '@/lib/storageMaintenance'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
+import SettingsSectionNav from '@/components/SettingsSectionNav'
 import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
-
-/** Ping the configured backend's health endpoint with the current API key. */
-async function testApiConnection(signal?: AbortSignal): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL
-  if (!baseUrl) return { ok: false, message: 'NEXT_PUBLIC_API_URL is not configured' }
-
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const apiKey = getApiKey()
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`
-
-  try {
-    let res = await fetch(`${baseUrl.replace(/\/$/, '')}/health`, { headers, signal })
-    if (res.status === 404) {
-      res = await fetch(baseUrl.replace(/\/$/, ''), { headers, signal })
-    }
-    return {
-      ok: res.ok,
-      message: res.ok
-        ? `Connected (${res.status})`
-        : `Server returned ${res.status}`,
-    }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') throw err
-    return {
-      ok: false,
-      message: `Connection failed: ${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-}
 
 export default function SettingsPage() {
   const [mounted, setMounted] = useState(false)
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
   const [revealed, setRevealed] = useState(false)
+  const [apiKeyStorageMode, setApiKeyStorageModeState] = useState<CredentialStorageMode>('local')
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
@@ -66,6 +48,14 @@ export default function SettingsPage() {
   const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
   const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
 
+  // Retention settings (#750) — unset fields fall back to lib/constants.ts defaults.
+  const [retentionDaysInput, setRetentionDaysInput] = useState(String(ALERTS_RETENTION_DAYS))
+  const [perContractCapInput, setPerContractCapInput] = useState(String(MAX_ALERTS_PER_CONTRACT))
+  const [quotaBudgetPercentInput, setQuotaBudgetPercentInput] = useState(
+    String(Math.round(STORAGE_CRITICAL_RATIO * 100))
+  )
+  const [retentionError, setRetentionError] = useState<string | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
 
   // Hydrate stored key and settings on client mount
@@ -75,6 +65,7 @@ export default function SettingsPage() {
       setApiKeyState(stored)
       setInputKey(stored)
     }
+    setApiKeyStorageModeState(getApiKeyStorageMode())
     const settings = getSettings()
     setExplorerState(settings.explorer)
     setSoundEnabled(!!settings.soundNotification)
@@ -84,6 +75,15 @@ export default function SettingsPage() {
     const ev = settings.notificationEvents
     setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
     setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (settings.retention?.retentionDays) {
+      setRetentionDaysInput(String(settings.retention.retentionDays))
+    }
+    if (settings.retention?.perContractCap) {
+      setPerContractCapInput(String(settings.retention.perContractCap))
+    }
+    if (settings.retention?.quotaBudgetPercent) {
+      setQuotaBudgetPercentInput(String(settings.retention.quotaBudgetPercent))
+    }
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
     } else {
@@ -108,13 +108,30 @@ export default function SettingsPage() {
       return
     }
     setSaving(true)
-    setApiKey(trimmed)
+    setApiKey(trimmed, apiKeyStorageMode)
     setApiKeyState(trimmed)
     setSaving(false)
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
     setToast({ message: 'API key saved', type: 'success' })
+  }
+
+  function handleStorageModeChange(mode: CredentialStorageMode) {
+    if (mode === apiKeyStorageMode) return
+    const confirmation = mode === 'session'
+      ? 'Move this API key to session storage? It will be removed when you close this tab.'
+      : 'Move this API key to persistent local storage? It will remain after browser restarts.'
+    if (!window.confirm(confirmation)) return
+
+    setApiKeyStorageMode(mode)
+    setApiKeyStorageModeState(mode)
+    setToast({
+      message: mode === 'session'
+        ? 'API key moved to session storage'
+        : 'API key moved to local storage',
+      type: 'success',
+    })
   }
 
   function handleClear() {
@@ -162,6 +179,29 @@ export default function SettingsPage() {
     setToast({ message: 'Explorer preference saved', type: 'success' })
   }
 
+  function handleSaveRetention() {
+    const retentionDays = Number(retentionDaysInput)
+    const perContractCap = Number(perContractCapInput)
+    const quotaBudgetPercent = Number(quotaBudgetPercentInput)
+
+    if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+      setRetentionError('Retention days must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(perContractCap) || perContractCap <= 0) {
+      setRetentionError('Per-contract cap must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(quotaBudgetPercent) || quotaBudgetPercent <= 0 || quotaBudgetPercent > 100) {
+      setRetentionError('Quota budget must be a percentage between 1 and 100.')
+      return
+    }
+
+    setRetentionError(null)
+    saveSettings({ retention: { retentionDays, perContractCap, quotaBudgetPercent } })
+    setToast({ message: 'Retention settings saved', type: 'success' })
+  }
+
   if (!mounted) return null
 
   return (
@@ -172,6 +212,8 @@ export default function SettingsPage() {
           <h1 className="text-2xl font-bold text-zinc-100">Settings</h1>
           <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
         </div>
+
+        <SettingsSectionNav />
 
         {/* API Mode banner */}
         <div className={`rounded-lg border px-4 py-3 text-sm ${
@@ -189,13 +231,40 @@ export default function SettingsPage() {
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Stored locally in your browser under <code className="text-zinc-400 font-mono">txwatch_api_key</code>.
-              Sent as a Bearer token on every request to the txwatch-core API.
+              Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
+              session storage is removed when this tab closes.
             </p>
           </div>
+
+          <fieldset>
+            <legend className="block text-sm font-medium text-zinc-300 mb-1.5">Credential storage</legend>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="API key storage mode">
+              {(['local', 'session'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={apiKeyStorageMode === mode}
+                  onClick={() => handleStorageModeChange(mode)}
+                  className={`px-3 py-2 rounded-lg border text-sm transition-colors ${
+                    apiKeyStorageMode === mode
+                      ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {mode === 'local' ? 'Local storage' : 'Session storage'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">
+              {apiKeyStorageMode === 'session'
+                ? 'Active mode: Session — this key is cleared when the tab closes.'
+                : 'Active mode: Local — this key persists across browser restarts.'}
+            </p>
+          </fieldset>
 
           {apiKey && !editing ? (
             <>
@@ -282,7 +351,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Explorer Preference card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="explorer" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -310,7 +379,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.
@@ -359,7 +428,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Sound Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="sound" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -435,7 +504,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Push Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="push" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -534,8 +603,73 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Storage diagnostics card */}
+        {/* Alert retention card (#750) */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Alert Retention</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Controls how long alerts are kept and how many are kept per contract. Leave the
+              defaults in place unless you're running into storage limits.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Retention (days)</span>
+              <input
+                type="number"
+                min={1}
+                value={retentionDaysInput}
+                onChange={(e) => setRetentionDaysInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert retention in days"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Max alerts per contract</span>
+              <input
+                type="number"
+                min={1}
+                value={perContractCapInput}
+                onChange={(e) => setPerContractCapInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Maximum alerts per contract"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Quota budget (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={quotaBudgetPercentInput}
+                onChange={(e) => setQuotaBudgetPercentInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Storage quota budget percentage before aggressive pruning"
+              />
+            </label>
+          </div>
+
+          {retentionError && (
+            <p className="text-sm text-red-400" role="alert">{retentionError}</p>
+          )}
+
+          <div>
+            <button
+              type="button"
+              onClick={handleSaveRetention}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+            >
+              Save retention settings
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Takes effect immediately — existing alerts are re-pruned to the new bounds.
+            </p>
+          </div>
+        </div>
+
+        {/* Storage diagnostics card */}
+        <div id="diagnostics" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -581,6 +715,8 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )

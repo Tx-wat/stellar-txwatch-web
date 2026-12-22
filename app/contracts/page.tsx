@@ -4,18 +4,24 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { WatchedContract, Network } from '@/types'
-import { getContracts, deleteContracts, saveContract } from '@/lib/storage'
-import { getContracts, deleteContract, saveContract, getTodayAlertCount } from '@/lib/storage'
+import { getContracts, deleteContract, deleteContracts, saveContract, getTodayAlertCount } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { useContractListState } from '@/hooks/useContractListState'
+import {
+  matchesContractStatusFilter,
+  parseContractStatusFilter,
+  type ContractStatusFilter,
+} from '@/lib/contractStatus'
 import { useLastAlertTimes } from '@/hooks/useAlerts'
 import { useRecentlyViewed } from '@/hooks/useRecentlyViewed'
+import { useAllAlertsFeed, useContractFeed } from '@/hooks/useFeedData'
+import { selectSeverityMixByContract } from '@/lib/alertSeverity'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
 import ContractCard from '@/components/ContractCard'
 import ContractListToolbar, { DisplayMode } from '@/components/ContractListToolbar'
 import BulkActionBar from '@/components/BulkActionBar'
-import { exportSelectedContractsAsBlob } from '@/lib/exportStorage'
+import { exportSelectedContractsAsBlob, exportShareBundleAsBlob, parseShareBundle, importShareBundle } from '@/lib/exportStorage'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 
@@ -96,16 +102,22 @@ export function handleContractGridKeyDown(
 export default function ContractsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [allContracts, setAllContracts] = useState<WatchedContract[]>([])
-  const [mounted, setMounted] = useState(false)
+  const { data: allContracts, state: contractsState, refresh: refreshContracts } = useContractFeed()
+  const mounted = contractsState !== 'loading'
   const [highlightedId, setHighlightedId] = useState<string | null>(null)
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [displayMode, setDisplayMode] = useState<DisplayMode>('grid')
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const lastAlertTimes = useLastAlertTimes()
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '', lastAlertTimes)
-  const list = useContractListState(allContracts, searchParams?.get('q') ?? '')
+  // `?filter=` scopes the list to a registration-status bucket (see lib/contractStatus.ts).
+  const statusFilter: ContractStatusFilter | null = parseContractStatusFilter(searchParams?.get('filter'))
+  const scopedContracts = useMemo(
+    () => (statusFilter ? allContracts.filter((c) => matchesContractStatusFilter(c, statusFilter)) : allContracts),
+    [allContracts, statusFilter]
+  )
+  const list = useContractListState(scopedContracts, searchParams?.get('q') ?? '')
   const { recentIds } = useRecentlyViewed()
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(false)
   const { sentinelRef, visibleCount, hasMore, reset: resetScroll } = useInfiniteScroll({
@@ -153,7 +165,6 @@ export default function ContractsPage() {
 
   useEffect(() => {
     document.title = 'Contracts · TxWatch'
-    setAllContracts(getContracts())
     const stored = localStorage.getItem(STORAGE_KEYS.CONTRACT_DISPLAY_MODE)
     if (stored === 'list' || stored === 'grid') {
       setDisplayMode(stored)
@@ -171,7 +182,6 @@ export default function ContractsPage() {
     } catch {
       // ignore
     }
-    setMounted(true)
   }, [])
 
   // Reset infinite scroll when the filtered/sorted dataset changes
@@ -203,10 +213,23 @@ export default function ContractsPage() {
     }
   }
 
+  const handleDensityChange = (mode: 'comfortable' | 'compact') => {
+    setDensity(mode)
+    try {
+      localStorage.setItem('txwatch:contract-list-density', mode)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   const handleDeleteSelected = () => {
-    deleteContracts(list.selectedIds)
+    const selectedIds = Array.from(new Set(list.selectedIds))
+    const snapshots = getContracts()
+      .filter((contract) => selectedIds.includes(contract.id))
+      .map((contract) => ({ contract, alerts: getAlerts(contract.contract_id) }))
+    deleteContracts(selectedIds)
     list.clearSelection()
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   // Downloads only the selected contracts, in the same format as the full export (#653)
@@ -219,13 +242,40 @@ export default function ContractsPage() {
     URL.revokeObjectURL(url)
   }
 
+  const handleExportBundle = () => {
+    const url = URL.createObjectURL(exportShareBundleAsBlob(list.selectedIds))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'txwatch-share-bundle.json'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const bundleInputRef = useRef<HTMLInputElement>(null)
+  const [bundleImportResult, setBundleImportResult] = useState<{ imported: number; skipped: number; invalid: number } | null>(null)
+
+  const handleBundleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      const bundle = parseShareBundle(text)
+      const report = importShareBundle(bundle)
+      setBundleImportResult({ imported: report.imported, skipped: report.skipped, invalid: report.invalid })
+      refreshContracts()
+    } catch {
+      setBundleImportResult({ imported: 0, skipped: 0, invalid: 1 })
+    }
+  }
+
   const handleCsvFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     const text = await file.text()
     setImportResult(importContractsFromCsv(text))
-    setAllContracts(getContracts())
+    refreshContracts()
   }
 
   if (!mounted) return null
@@ -248,8 +298,16 @@ export default function ContractsPage() {
   const renderCard = (contract: WatchedContract) => {
     const selected = list.selectedIds.includes(contract.id)
     if (displayMode === 'list') {
+      const isCompact = density === 'compact'
       return (
-        <div key={contract.id} className="relative flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 hover:border-zinc-600 transition-colors">
+        <div
+          key={contract.id}
+          data-testid="contract-list-row"
+          data-density={density}
+          className={`relative flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-600 transition-colors ${
+            isCompact ? 'px-3 py-2 min-h-[44px]' : 'px-4 py-3 min-h-[56px]'
+          }`}
+        >
           <input
             type="checkbox"
             checked={selected}
@@ -260,12 +318,16 @@ export default function ContractsPage() {
           />
           <Link
             href={`/contracts/${contract.id}`}
-            className="flex-1 min-w-0 flex items-center gap-3 hover:text-indigo-400 transition-colors"
+            className={`flex-1 min-w-0 flex items-center gap-3 hover:text-indigo-400 transition-colors ${
+              isCompact ? 'py-1' : 'py-0.5'
+            }`}
           >
             <span className="font-medium text-sm text-zinc-100 truncate">{contract.label}</span>
-            <span className="text-xs text-zinc-500 font-mono truncate hidden sm:block">
-              {contract.contract_id.slice(0, 8)}…{contract.contract_id.slice(-8)}
-            </span>
+            {!isCompact && (
+              <span className="text-xs text-zinc-500 font-mono truncate hidden sm:block">
+                {contract.contract_id.slice(0, 8)}…{contract.contract_id.slice(-8)}
+              </span>
+            )}
             <span className="ml-auto shrink-0">
               <NetworkBadge network={contract.network} />
             </span>
@@ -302,6 +364,12 @@ export default function ContractsPage() {
 
   return (
     <div className="space-y-6">
+      {statusFilter && (
+        <div className="flex items-center gap-2 text-sm text-zinc-400">
+          <span>Showing: <span className="text-zinc-200">{statusFilter}</span></span>
+          <Link href="/contracts" className="text-indigo-400 hover:text-indigo-300">Clear</Link>
+        </div>
+      )}
       <ContractListToolbar
         search={list.search}
         onSearchChange={list.setSearch}
@@ -314,13 +382,15 @@ export default function ContractsPage() {
         onViewModeChange={list.setViewMode}
         displayMode={displayMode}
         onDisplayModeChange={handleDisplayModeChange}
+        density={density}
+        onDensityChange={handleDensityChange}
         hasAnyContracts={hasAnyContracts}
         resultCount={list.filtered.length}
         allVisibleSelected={list.allVisibleSelected}
         onToggleSelectAll={list.toggleSelectAllVisible}
       />
 
-      <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -330,6 +400,22 @@ export default function ContractsPage() {
           aria-hidden="true"
           tabIndex={-1}
         />
+        <input
+          ref={bundleInputRef}
+          type="file"
+          accept="application/json,.json"
+          onChange={handleBundleFile}
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <button
+          type="button"
+          onClick={() => bundleInputRef.current?.click()}
+          className="inline-flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 hover:border-zinc-600"
+        >
+          Import bundle
+        </button>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
@@ -338,6 +424,24 @@ export default function ContractsPage() {
           Import CSV
         </button>
       </div>
+
+      {bundleImportResult && (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-sm">
+          <div className="flex items-start justify-between gap-3">
+            <p className="font-medium text-zinc-100">
+              Bundle import: {bundleImportResult.imported} imported, {bundleImportResult.skipped} skipped, {bundleImportResult.invalid} invalid
+            </p>
+            <button
+              type="button"
+              onClick={() => setBundleImportResult(null)}
+              className="text-zinc-500 hover:text-zinc-300"
+              aria-label="Dismiss bundle import summary"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {importResult && (
         <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 text-sm">
@@ -373,9 +477,41 @@ export default function ContractsPage() {
           allVisibleSelected={list.allVisibleSelected}
           onToggleSelectAll={list.toggleSelectAllVisible}
           onExportSelected={handleExportSelected}
+          onExportBundle={handleExportBundle}
           onClearSelection={list.clearSelection}
           onDeleteSelected={handleDeleteSelected}
         />
+      )}
+
+      {undoBatch && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 shadow-lg"
+        >
+          <p className="text-sm text-zinc-300">
+            Deleted{' '}
+            <span className="text-zinc-100 font-medium">
+              {undoBatch.members.length === 1
+                ? undoBatch.members[0].contract.label
+                : `${undoBatch.members.length} contracts`}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={handleUndoBatch}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoBatch(null)}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {/* Recently Viewed section — shown when there are contracts and the user

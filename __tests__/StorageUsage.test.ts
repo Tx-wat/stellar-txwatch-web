@@ -1,3 +1,4 @@
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 /**
  * Tests for getStorageUsage — the helper that powers the settings-page
  * storage usage indicator (issue #596).
@@ -60,7 +61,7 @@ describe('getStorageUsage', () => {
   })
 
   it('usedBytes is below quotaBytes under normal conditions', () => {
-    localStorageMock.setItem('txwatch_contracts', JSON.stringify([{ id: 'c1' }]))
+    localStorageMock.setItem(STORAGE_KEYS.CONTRACTS, JSON.stringify([{ id: 'c1' }]))
     const { usedBytes, quotaBytes } = getStorageUsage()
     expect(usedBytes).toBeLessThan(quotaBytes)
   })

@@ -1,9 +1,16 @@
 'use client'
 
 import { STORAGE_KEYS } from '@/lib/storageKeys'
-import { MAX_ALERTS_PER_CONTRACT, ALERTS_RETENTION_DAYS, STORAGE_QUOTA_BYTES } from '@/lib/constants'
 import { cleanupSnoozes, clearExpiredSnoozes } from '@/lib/snoozeStore'
-import { migrateToV2, migrateToV3, migrateContractsEnabled, getStorageUsage } from '@/lib/storage'
+import {
+  migrateToV2,
+  migrateToV3,
+  migrateToV4,
+  migrateContractsEnabled,
+  getStorageUsage,
+  getEffectiveRetention,
+  notify,
+} from '@/lib/storage'
 
 export type MaintenanceStepName = 'migrate' | 'prune' | 'reconcile' | 'purge_orphans'
 
@@ -71,6 +78,7 @@ export function runMaintenance(now = Date.now()): MaintenanceReport {
   const beforeVersion = getStorage()?.getItem(STORAGE_KEYS.STORAGE_VERSION) ?? null
   migrateToV2()
   migrateToV3()
+  migrateToV4()
   migrateContractsEnabled()
   const afterVersion = getStorage()?.getItem(STORAGE_KEYS.STORAGE_VERSION) ?? null
   const migrationMutations = beforeVersion === afterVersion ? 0 : 1
@@ -80,9 +88,11 @@ export function runMaintenance(now = Date.now()): MaintenanceReport {
     details: { versionChanged: migrationMutations },
   })
 
-  // 2) prune by age/caps
+  // 2) prune by age/caps — bounds come from user settings (#750) when set,
+  // falling back to the compile-time defaults in lib/constants.ts.
+  const { retentionDays, perContractCap } = getEffectiveRetention()
   const alerts = readJsonArray(STORAGE_KEYS.ALERTS)
-  const cutoff = now - ALERTS_RETENTION_DAYS * 24 * 60 * 60 * 1000
+  const cutoff = now - retentionDays * 24 * 60 * 60 * 1000
   const byAge = alerts.filter((a) => getTimestamp(a) >= cutoff)
   const prunedByAge = alerts.length - byAge.length
 
@@ -93,7 +103,7 @@ export function runMaintenance(now = Date.now()): MaintenanceReport {
   for (const a of sorted) {
     const cid = getContractId(a) ?? '__unknown__'
     counts[cid] = (counts[cid] ?? 0) + 1
-    if (counts[cid] <= MAX_ALERTS_PER_CONTRACT) capped.push(a)
+    if (counts[cid] <= perContractCap) capped.push(a)
     else prunedByCap++
   }
   // keep deterministic order (newest first) for stored alerts
@@ -182,6 +192,13 @@ export function runMaintenance(now = Date.now()): MaintenanceReport {
   })
 
   const totalMutations = steps.reduce((sum, s) => sum + s.mutations, 0)
+  // This pass writes to storage directly (not through save()/addAlert/etc.),
+  // so useSyncExternalStore-backed hooks (#747) need an explicit nudge to
+  // pick up anything a migration, prune, or orphan-purge step changed.
+  if (totalMutations > 0) {
+    notify(STORAGE_KEYS.CONTRACTS)
+    notify(STORAGE_KEYS.ALERTS)
+  }
   return {
     ranAt: now,
     steps,

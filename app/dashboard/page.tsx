@@ -2,24 +2,55 @@
 
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { useContracts } from '@/hooks/useContracts'
-import { useTodayAlertCount, useLastAlertTimes } from '@/hooks/useAlerts'
+import { useAllAlerts, useLastAlertTimes } from '@/hooks/useAlerts'
 import ContractCard from '@/components/ContractCard'
 import EmptyState from '@/components/EmptyState'
 import NetworkBadge from '@/components/NetworkBadge'
 import ApiModeBadge from '@/components/ApiModeBadge'
 import NetworkHealthTiles from '@/components/NetworkHealthTiles'
 import StorageQuotaBanner from '@/components/StorageQuotaBanner'
-import { Network } from '@/types'
-import { selectContractCountsByGroup, selectContractCountsByNetwork } from '@/lib/alertSelectors'
-import { useMemo } from 'react'
+import { AlertPayload, AlertRuleType, Network } from '@/types'
+import {
+  selectContractCountsByGroup,
+  selectContractCountsByNetwork,
+  selectAlertCountsByRuleType,
+  selectAlertsInRange,
+  ALERT_RANGE_PRESET_LABELS,
+  type AlertRangePreset,
+} from '@/lib/alertSelectors'
+import { ALERT_RULE_BADGE_LABELS, ALERT_RULE_BADGE_STYLES } from '@/components/AlertRuleBadge'
 
 const NetworkPie = dynamic(() => import('@/components/NetworkPie'), {
   ssr: false,
   loading: () => <div className="h-24 w-24 rounded-full bg-zinc-800 animate-pulse mx-auto" aria-hidden="true" />,
 })
+
+/** Dashboard-only addition to the shared alert-range vocabulary: preserves
+ * the pre-existing local-midnight "today" default exactly. */
+export type DashboardRangePreset = 'today' | AlertRangePreset
+
+export const RANGE_OPTIONS: DashboardRangePreset[] = ['today', '24h', '7d', '30d', 'all']
+const RANGE_LABELS: Record<DashboardRangePreset, string> = {
+  today: 'Today',
+  ...ALERT_RANGE_PRESET_LABELS,
+}
+
+export function isDashboardRangePreset(value: string | null): value is DashboardRangePreset {
+  return !!value && (RANGE_OPTIONS as string[]).includes(value)
+}
+
+/** Mirrors storage.ts's getTodayAlertCount's local-midnight cutoff exactly for 'today'. */
+export function filterByDashboardRange(alerts: AlertPayload[], range: DashboardRangePreset): AlertPayload[] {
+  if (range === 'today') {
+    const start = new Date().setHours(0, 0, 0, 0)
+    return alerts.filter((a) => a.timestamp >= start)
+  }
+  return selectAlertsInRange(alerts, range)
+}
 
 function useGridColumns() {
   const [cols, setCols] = useState(1)
@@ -37,10 +68,17 @@ function useGridColumns() {
   return cols
 }
 
-export default function DashboardPage() {
+function DashboardContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const paramRange = searchParams?.get('range') ?? null
+
   const { contracts, loading } = useContracts()
-  const alertsToday = useTodayAlertCount()
+  const allAlerts = useAllAlerts()
   const lastAlertTimes = useLastAlertTimes()
+  const [range, setRange] = useState<DashboardRangePreset>(
+    isDashboardRangePreset(paramRange) ? paramRange : 'today'
+  )
   const cols = useGridColumns()
   const gridRef = useRef<HTMLDivElement>(null)
   const rowCount = Math.ceil(contracts.length / cols)
@@ -66,6 +104,35 @@ export default function DashboardPage() {
     return a.localeCompare(b)
   })
 
+  // Sync the range selector from the URL (e.g. a shared/bookmarked link).
+  useEffect(() => {
+    if (isDashboardRangePreset(paramRange) && paramRange !== range) {
+      setRange(paramRange)
+    }
+  }, [paramRange, range])
+
+  function handleRangeChange(next: DashboardRangePreset) {
+    setRange(next)
+    const params = new URLSearchParams(searchParams?.toString() ?? '')
+    if (next === 'today') params.delete('range')
+    else params.set('range', next)
+    const qs = params.toString()
+    router.replace(qs ? `/dashboard?${qs}` : '/dashboard')
+  }
+
+  // Alert-derived tiles/chart recompute from this; static contract/rule/
+  // webhook counts above stay range-independent per the feature's requirement.
+  const rangeScopedAlerts = useMemo(() => filterByDashboardRange(allAlerts, range), [allAlerts, range])
+
+  const ruleTypeBreakdown = useMemo(() => {
+    const counts = selectAlertCountsByRuleType(rangeScopedAlerts)
+    const types = Object.keys(counts) as AlertRuleType[]
+    const maxCount = Math.max(1, ...types.map((t) => counts[t]))
+    return types
+      .map((type) => ({ type, count: counts[type], pct: Math.round((counts[type] / maxCount) * 100) }))
+      .sort((a, b) => b.count - a.count)
+  }, [rangeScopedAlerts])
+
   if (loading) return null
 
   return (
@@ -73,20 +140,38 @@ export default function DashboardPage() {
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-zinc-100">Dashboard</h1>
+            <h1 data-tour-dashboard className="text-2xl font-bold text-zinc-100">Dashboard</h1>
             <ApiModeBadge />
           </div>
           <p className="text-sm text-zinc-500 mt-1">Monitor your Soroban contracts in real time</p>
         </div>
-        <Link
-          href="/contracts/new"
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Add Contract
-        </Link>
+        <div className="flex items-center gap-3">
+          <label htmlFor="dashboard-range" className="sr-only">
+            Alert stats range
+          </label>
+          <select
+            id="dashboard-range"
+            aria-label="Alert stats range"
+            value={range}
+            onChange={(e) => handleRangeChange(e.target.value as DashboardRangePreset)}
+            className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-sm text-zinc-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {RANGE_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {RANGE_LABELS[opt]}
+              </option>
+            ))}
+          </select>
+          <Link
+            href="/contracts/new"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Add Contract
+          </Link>
+        </div>
       </div>
 
       <StorageQuotaBanner />
@@ -109,7 +194,11 @@ export default function DashboardPage() {
         </Link>
 
         {[
-          { label: 'Alerts Today', value: alertsToday, href: '/contracts?filter=alerts' },
+          {
+            label: range === 'today' ? 'Alerts Today' : `Alerts (${RANGE_LABELS[range]})`,
+            value: rangeScopedAlerts.length,
+            href: '/contracts?filter=alerts',
+          },
           { label: 'Active Webhooks', value: activeWebhooks, href: '/contracts?filter=webhooks' },
           {
             label: 'Alert Rules Active',
@@ -173,6 +262,57 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Alert rule-type breakdown */}
+      {ruleTypeBreakdown.length > 0 && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5" data-testid="rule-type-breakdown">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-zinc-200">
+              Alerts by rule type <span className="text-zinc-500 font-normal">({RANGE_LABELS[range]})</span>
+            </h2>
+          </div>
+          <figure className="space-y-2">
+            {ruleTypeBreakdown.map(({ type, count, pct }) => (
+              <Link
+                key={type}
+                href={`/alerts?ruleType=${encodeURIComponent(type)}`}
+                className="flex items-center gap-3 group"
+                aria-label={`${ALERT_RULE_BADGE_LABELS[type]}: ${count} alerts. View in alerts feed.`}
+              >
+                <span
+                  className={`text-xs px-1.5 py-0.5 rounded border w-32 truncate shrink-0 ${ALERT_RULE_BADGE_STYLES[type]}`}
+                >
+                  {ALERT_RULE_BADGE_LABELS[type]}
+                </span>
+                <div className="flex-1 bg-zinc-800 rounded-full h-3 overflow-hidden">
+                  <div
+                    className="bg-indigo-500 h-3 rounded-full transition-all group-hover:opacity-80"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="text-xs text-zinc-300 w-8 text-right shrink-0">{count}</span>
+              </Link>
+            ))}
+            <table className="sr-only">
+              <caption>Alerts by rule type ({RANGE_LABELS[range]})</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Rule type</th>
+                  <th scope="col">Alerts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ruleTypeBreakdown.map(({ type, count }) => (
+                  <tr key={type}>
+                    <td>{ALERT_RULE_BADGE_LABELS[type]}</td>
+                    <td>{count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </figure>
+        </div>
+      )}
+
       {/* Network health */}
       <NetworkHealthTiles />
 
@@ -227,5 +367,13 @@ export default function DashboardPage() {
         </div>
       )}
     </div>
+  )
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={null}>
+      <DashboardContent />
+    </Suspense>
   )
 }

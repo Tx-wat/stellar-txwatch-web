@@ -1,3 +1,4 @@
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 // @vitest-environment jsdom
 /**
  * ThemeToggle.test.tsx
@@ -109,13 +110,13 @@ describe('ThemeToggle', () => {
       )
     })
     await act(async () => { fireEvent.click(screen.getByRole('button')) }) // → light
-    expect(localStorage.getItem('txwatch_theme')).toBe('light')
+    expect(localStorage.getItem(STORAGE_KEYS.THEME)).toBe('light')
     await act(async () => { fireEvent.click(screen.getByRole('button')) }) // → dark
-    expect(localStorage.getItem('txwatch_theme')).toBe('dark')
+    expect(localStorage.getItem(STORAGE_KEYS.THEME)).toBe('dark')
   })
 
   it('reads an existing "light" preference from localStorage on mount', async () => {
-    localStorage.setItem('txwatch_theme', 'light')
+    localStorage.setItem(STORAGE_KEYS.THEME, 'light')
     await act(async () => {
       render(
         <Wrapper>
