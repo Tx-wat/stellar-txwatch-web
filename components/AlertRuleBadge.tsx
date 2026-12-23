@@ -28,6 +28,7 @@ export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   SorobanInvocation: 'bg-violet-500/20 text-violet-400 border-violet-500/30',
   InsufficientFunds: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
   SourceAccountMatch: 'bg-teal-500/20 text-teal-400 border-teal-500/30',
+  MultiSigThreshold: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
   TimeWindow: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
   LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
   FunctionCallCount: 'bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/30',
@@ -43,6 +44,7 @@ export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   SorobanInvocation: 'Soroban Invoke',
   InsufficientFunds: 'Insufficient Funds',
   SourceAccountMatch: 'Source Account',
+  MultiSigThreshold: 'MultiSig Threshold',
   TimeWindow: 'Time Window',
   LedgerSequenceRange: 'Ledger Range',
   FunctionCallCount: 'Function Calls',
@@ -58,6 +60,8 @@ const descriptions: Record<AlertRuleType, string> = {
   SorobanInvocation: 'Alert on any Soroban contract invocation',
   InsufficientFunds: 'Alert when a transaction fails due to insufficient funds',
   SourceAccountMatch: 'Alert when a transaction originates from a specific account',
+  MultiSigThreshold:
+    'Alert when a transaction envelope carries more signers than the configured threshold',
   TimeWindow: 'Alert only when transactions occur within specified hours or days',
   LedgerSequenceRange:
     "Alert when the transaction's ledger sequence falls within a configured range",

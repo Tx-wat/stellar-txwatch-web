@@ -297,6 +297,7 @@ export default function RuleBuilder({
       if (newRule.type === 'SourceAccountMatch') {
         return newRule.source_account === rule.source_account
       }
+      if (newRule.type === 'MultiSigThreshold') return newRule.min_signers === rule.min_signers
       if (newRule.type === 'TimeWindow') {
         return (
           (newRule.hours_utc ?? []).slice().sort().join(',') ===
@@ -413,6 +414,17 @@ export default function RuleBuilder({
       }
       if (!G_ADDRESS_REGEX.test(draft.source_account.trim())) {
         setError('Enter a valid Stellar G-address (starts with G, 56 characters)')
+        return false
+      }
+    }
+    if (draft.type === 'MultiSigThreshold') {
+      const minSigners = draft.min_signers
+      if (minSigners === undefined || minSigners === null || isNaN(minSigners)) {
+        setError('Enter a valid signer count')
+        return false
+      }
+      if (minSigners < 1 || !Number.isInteger(minSigners)) {
+        setError('Minimum signers must be at least 1')
         return false
       }
     }

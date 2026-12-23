@@ -5,6 +5,7 @@ import HighFeeEditor from './HighFeeEditor'
 import FunctionCalledEditor from './FunctionCalledEditor'
 import AdminFunctionCalledEditor from './AdminFunctionCalledEditor'
 import SourceAccountMatchEditor from './SourceAccountMatchEditor'
+import MultiSigThresholdEditor from './MultiSigThresholdEditor'
 import TimeWindowEditor from './TimeWindowEditor'
 import LedgerSequenceRangeEditor from './LedgerSequenceRangeEditor'
 import FunctionCallCountEditor from './FunctionCallCountEditor'
@@ -84,6 +85,13 @@ export const RULE_EDITOR_REGISTRY: Record<AlertRuleType, RuleTypeRegistryEntry> 
     Editor: SourceAccountMatchEditor,
     createEmpty: () => empty('SourceAccountMatch'),
   },
+  MultiSigThreshold: {
+    type: 'MultiSigThreshold',
+    label: 'MultiSigThreshold',
+    example: 'Alert when an envelope carries more signers than the configured threshold',
+    Editor: MultiSigThresholdEditor,
+    createEmpty: () => empty('MultiSigThreshold'),
+  },
   TimeWindow: {
     type: 'TimeWindow',
     label: 'TimeWindow',
@@ -117,6 +125,7 @@ export const RULE_TYPE_ORDER: AlertRuleType[] = [
   'SorobanInvocation',
   'InsufficientFunds',
   'SourceAccountMatch',
+  'MultiSigThreshold',
   'TimeWindow',
   'LedgerSequenceRange',
   'FunctionCallCount',

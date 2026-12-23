@@ -75,6 +75,11 @@ export interface AlertRule {
   // SourceAccountMatch
   /** Stellar G-address to match against the transaction source account */
   source_account?: string
+  // MultiSigThreshold
+  /** Fires when the envelope carries more than this many decorated signatures (> 0).
+   *  Counts signatures attached to the submitted envelope, not the account's configured
+   *  signers; fee-bump outer and inner envelope signatures both count. */
+  min_signers?: number
   // TimeWindow
   /** UTC hours (0–23) during which the wrapped rule is active */
   hours_utc?: number[]
