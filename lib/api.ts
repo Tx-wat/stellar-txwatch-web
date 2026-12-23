@@ -100,6 +100,15 @@ export async function testApiConnection(signal?: AbortSignal): Promise<{
     }
   }
 
+  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let requestSignal = signal
+  if (!requestSignal) {
+    const controller = new AbortController()
+    timeoutId = setTimeout(() => controller.abort(), 10000)
+    requestSignal = controller.signal
+  }
+
   try {
     const headers = new Headers({ 'Content-Type': 'application/json' })
     for (const [name, value] of Object.entries(getAuthHeaders())) {
@@ -125,6 +134,8 @@ export async function testApiConnection(signal?: AbortSignal): Promise<{
       status: 0,
       message: error instanceof Error ? error.message : 'Connection failed',
     }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
   }
 }
 

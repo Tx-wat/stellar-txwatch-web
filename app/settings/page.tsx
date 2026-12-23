@@ -18,10 +18,15 @@ import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
 import SettingsSectionNav from '@/components/SettingsSectionNav'
 import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
+import { runMaintenance, type MaintenanceReport } from '@/lib/storageMaintenance'
+import { getStorageKeyDiagnostics, exportStorageKeyAsJson, clearStorageKey, type StorageKeyDiagnostic } from '@/lib/storageDiagnostics'
+import { useOnboardingTour } from '@/hooks/useOnboardingTour'
+import TemplateLibrary from '@/components/TemplateLibrary'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
 
 export default function SettingsPage() {
+  const router = useRouter()
   const [mounted, setMounted] = useState(false)
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
@@ -47,8 +52,25 @@ export default function SettingsPage() {
   const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
   const [notificationPermission, setNotificationPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default')
 
+  // Stream connection settings (#744): mirrors the API Key card's UX exactly.
+  const [streamUrl, setStreamUrlState] = useState('')
+  const [streamUrlInput, setStreamUrlInput] = useState('')
+  const [streamUrlError, setStreamUrlError] = useState<string | null>(null)
+  const [streamToken, setStreamTokenState] = useState('')
+  const [streamTokenInput, setStreamTokenInput] = useState('')
+  const [streamTokenRevealed, setStreamTokenRevealed] = useState(false)
+  const [streamTokenEditing, setStreamTokenEditing] = useState(false)
+  const [streamTokenStorageMode, setStreamTokenStorageModeState] = useState<CredentialStorageMode>('local')
+  const [streamTestStatus, setStreamTestStatus] = useState<TestStatus>('idle')
+  const [streamTestMessage, setStreamTestMessage] = useState<string | null>(null)
+  const streamTestAbortRef = useRef<AbortController | null>(null)
+
   const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
   const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+  const [storageDiagnostics, setStorageDiagnostics] = useState<StorageKeyDiagnostic[]>([])
+  const [clearTarget, setClearTarget] = useState<StorageKeyDiagnostic | null>(null)
+
+  const tour = useOnboardingTour()
 
   // Retention settings (#750) — unset fields fall back to lib/constants.ts defaults.
   const [retentionDaysInput, setRetentionDaysInput] = useState(String(ALERTS_RETENTION_DAYS))
@@ -61,6 +83,11 @@ export default function SettingsPage() {
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
   const hasKey = apiKey.length > 0
   const dataSource = describeDataSource({ apiConfigured, hasKey })
+
+  function refreshStorageDiagnostics() {
+    setStorageDiagnostics(getStorageKeyDiagnostics())
+    setStorageUsage(getStorageUsage())
+  }
 
   // Hydrate stored key and settings on client mount
   useEffect(() => {
@@ -76,6 +103,8 @@ export default function SettingsPage() {
     setSoundPreset(normalizeSoundPreset(settings.soundPreset))
     setSoundVolume(clampVolume(settings.soundVolume))
     setPushEnabled(!!settings.pushNotification)
+    setStreamUrlState(settings.streamUrl ?? '')
+    setStreamUrlInput(settings.streamUrl ?? '')
     const ev = settings.notificationEvents
     setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
     setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
@@ -93,12 +122,15 @@ export default function SettingsPage() {
     } else {
       setNotificationPermission('unsupported')
     }
-    setStorageUsage(getStorageUsage())
+    refreshStorageDiagnostics()
     setMounted(true)
   }, [])
 
-  // Cancel any in-flight connection test on unmount
-  useEffect(() => () => testAbortRef.current?.abort(), [])
+  // Cancel any in-flight connection tests on unmount
+  useEffect(() => () => {
+    testAbortRef.current?.abort()
+    streamTestAbortRef.current?.abort()
+  }, [])
 
   function maskKey(key: string): string {
     return maskCredential(key)
@@ -230,7 +262,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Storage usage card */}
-        <StorageUsageCard />
+        <StorageUsageCard usage={storageUsage} />
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
@@ -428,6 +460,185 @@ export default function SettingsPage() {
               Save an API key first to test the connection.
             </p>
           )}
+        </div>
+
+        {/* Stream Connection card (#744) */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Stream Connection</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Configure the core engine&apos;s live alert stream endpoint (the address passed to{' '}
+              <code className="text-zinc-400 font-mono">--stream-addr</code> on the engine side) and its bearer
+              token (<code className="text-zinc-400 font-mono">--stream-token</code>). This is separate from the
+              API key above, which authenticates REST reads/writes rather than the live stream.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-zinc-300 mb-1.5">Stream URL</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                placeholder="http://localhost:8081"
+                value={streamUrlInput}
+                onChange={(e) => { setStreamUrlInput(e.target.value); setStreamUrlError(null) }}
+                className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
+              />
+              <button
+                type="button"
+                onClick={handleSaveStreamUrl}
+                disabled={streamUrlInput.trim() === streamUrl}
+                className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors whitespace-nowrap"
+              >
+                Save
+              </button>
+            </div>
+            {streamUrlError && <p className="text-xs text-red-400 mt-1.5">{streamUrlError}</p>}
+          </div>
+
+          <fieldset>
+            <legend className="block text-sm font-medium text-zinc-300 mb-1.5">Stream token storage</legend>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Stream token storage mode">
+              {(['local', 'session'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={streamTokenStorageMode === mode}
+                  onClick={() => handleStreamTokenStorageModeChange(mode)}
+                  className={`px-3 py-2 rounded-lg border text-sm transition-colors ${
+                    streamTokenStorageMode === mode
+                      ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {mode === 'local' ? 'Local storage' : 'Session storage'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">
+              Like the API key, this bearer token is a credential: avoid session storage on a shared machine, and
+              never paste it anywhere outside this field.
+            </p>
+          </fieldset>
+
+          {streamToken && !streamTokenEditing ? (
+            <>
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-1.5">Current Token</label>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 overflow-x-auto">
+                    {streamTokenRevealed ? streamToken : maskKey(streamToken)}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStreamTokenRevealed((r) => !r)}
+                    className="px-3 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors whitespace-nowrap"
+                    aria-label={streamTokenRevealed ? 'Hide token' : 'Reveal token'}
+                  >
+                    {streamTokenRevealed ? 'Hide' : 'Reveal'}
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => { setStreamTokenEditing(true); setStreamTokenInput(streamToken); setStreamTokenRevealed(false) }}
+                  className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearStreamToken}
+                  className="px-4 py-2 rounded-lg border border-red-700 hover:border-red-500 text-sm text-red-400 hover:text-red-300 transition-colors"
+                >
+                  Clear
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-1.5">
+                  {streamToken ? 'New Stream Token' : 'Enter Stream Token'}
+                </label>
+                <input
+                  type={streamTokenRevealed ? 'text' : 'password'}
+                  placeholder="Paste the engine's --stream-token value"
+                  value={streamTokenInput}
+                  onChange={(e) => setStreamTokenInput(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleSaveStreamToken}
+                  disabled={!streamTokenInput.trim()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors"
+                >
+                  Save Token
+                </button>
+                {streamToken && (
+                  <button
+                    type="button"
+                    onClick={handleCancelStreamTokenEdit}
+                    className="px-4 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-400 hover:text-zinc-200 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStreamTokenRevealed((r) => !r)}
+                  className="px-3 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+                >
+                  {streamTokenRevealed ? 'Hide' : 'Reveal'}
+                </button>
+              </div>
+            </>
+          )}
+
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleTestStreamConnection}
+              disabled={streamTestStatus === 'testing' || !streamUrl}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium text-white transition-colors"
+            >
+              {streamTestStatus === 'testing' ? 'Testing...' : 'Test Stream'}
+            </button>
+            {streamTestStatus === 'ok' && (
+              <span className="inline-flex items-center gap-1.5 text-sm text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                Reachable
+              </span>
+            )}
+            {streamTestStatus === 'error' && (
+              <span className="inline-flex items-center gap-1.5 text-sm text-red-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                Failed
+              </span>
+            )}
+          </div>
+          {streamTestMessage && (
+            <div className={`text-sm rounded-lg px-3 py-2 border ${
+              streamTestStatus === 'ok'
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                : 'bg-red-500/10 border-red-500/20 text-red-400'
+            }`}>
+              {streamTestMessage}
+            </div>
+          )}
+          {!streamUrl && (
+            <p className="text-xs text-zinc-500">Save a stream URL first to test the connection.</p>
+          )}
+          <p className="text-xs text-zinc-500">
+            This pings the stream host&apos;s <code className="text-zinc-400 font-mono">/health</code> path as a
+            best-effort reachability check — this app does not yet open the live SSE connection itself, so a
+            successful test confirms the endpoint is reachable, not that streaming is wired up end-to-end.
+          </p>
         </div>
 
         {/* Sound Notification card */}
@@ -693,7 +904,7 @@ export default function SettingsPage() {
               onClick={() => {
                 const report = runMaintenance()
                 setMaintenanceReport(report)
-                setStorageUsage(getStorageUsage())
+                refreshStorageDiagnostics()
                 setToast({ message: `Maintenance complete (${report.totalMutations} mutations)`, type: 'success' })
               }}
               className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
@@ -717,6 +928,108 @@ export default function SettingsPage() {
               </ul>
             </div>
           )}
+
+          {/* Per-key breakdown (#745) */}
+          <div className="pt-2 space-y-2">
+            <p className="text-sm font-medium text-zinc-300">Per-key breakdown</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-zinc-500 border-b border-zinc-800">
+                    <th className="py-2 pr-3 font-medium">Key</th>
+                    <th className="py-2 pr-3 font-medium">Entries</th>
+                    <th className="py-2 pr-3 font-medium">Size</th>
+                    <th className="py-2 pr-3 font-medium">Of quota</th>
+                    <th className="py-2 pr-3 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {storageDiagnostics.filter((d) => d.entryCount > 0).map((d) => {
+                    const pct = storageUsage && storageUsage.quotaBytes > 0 ? d.bytes / storageUsage.quotaBytes : 0
+                    const band = storageUsage ? getQuotaBand(d.bytes, storageUsage.quotaBytes) : 'ok'
+                    const barClass = band === 'critical' ? 'bg-red-500' : band === 'warning' ? 'bg-amber-500' : 'bg-indigo-500'
+                    return (
+                      <tr key={d.key} className="border-b border-zinc-900">
+                        <td className="py-2 pr-3 text-zinc-200">{d.label}</td>
+                        <td className="py-2 pr-3 text-zinc-400">{d.entryCount}</td>
+                        <td className="py-2 pr-3 text-zinc-400">{(d.bytes / 1024).toFixed(1)} KB</td>
+                        <td className="py-2 pr-3 w-32">
+                          <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden" aria-hidden="true">
+                            <div className={`h-full ${barClass}`} style={{ width: `${Math.min(100, pct * 100)}%` }} />
+                          </div>
+                        </td>
+                        <td className="py-2 pr-3 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => handleExportKey(d)}
+                            className="px-2 py-1 rounded border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 mr-2"
+                          >
+                            Export
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setClearTarget(d)}
+                            disabled={!d.clearable}
+                            title={d.clearable ? undefined : 'Clear contracts from the Contracts page instead — this preserves the undo toast and alert cascade.'}
+                            className="px-2 py-1 rounded border border-red-800 hover:border-red-600 text-xs text-red-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:border-zinc-800 disabled:text-zinc-600"
+                          >
+                            Clear
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                  {storageDiagnostics.every((d) => d.entryCount === 0) && (
+                    <tr><td colSpan={5} className="py-3 text-zinc-500 text-xs">No data stored yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {clearTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
+              <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
+                <h3 className="text-lg font-semibold text-zinc-100">Clear &quot;{clearTarget.label}&quot;?</h3>
+                <p className="text-sm text-zinc-400">
+                  This removes all {clearTarget.entryCount} stored {clearTarget.entryCount === 1 ? 'entry' : 'entries'} for{' '}
+                  <span className="text-zinc-200 font-medium">{clearTarget.label}</span>. This cannot be undone.
+                </p>
+                <div className="flex gap-3">
+                  <button
+                    onClick={handleConfirmClearKey}
+                    className="flex-1 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-sm font-medium text-white transition-colors"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    onClick={() => setClearTarget(null)}
+                    className="flex-1 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Onboarding tour card (#746) */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Getting Started Tour</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Replay the first-time walkthrough covering adding a contract, configuring alert rules, and testing a webhook.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleReplayTour}
+            disabled={tour.showTour}
+            className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {tour.showTour ? 'Tour already active' : 'Replay getting-started tour'}
+          </button>
         </div>
 
         <TemplateLibrary />
@@ -725,13 +1038,7 @@ export default function SettingsPage() {
   )
 }
 
-function StorageUsageCard() {
-  const [usage, setUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
-
-  useEffect(() => {
-    setUsage(getStorageUsage())
-  }, [])
-
+function StorageUsageCard({ usage }: { usage: { usedBytes: number; quotaBytes: number } | null }) {
   const ratio = usage && usage.quotaBytes > 0 ? Math.min(1, usage.usedBytes / usage.quotaBytes) : 0
   const band = usage ? getQuotaBand(usage.usedBytes, usage.quotaBytes) : 'ok'
   const barClass = band === 'critical' ? 'bg-red-500' : band === 'warning' ? 'bg-amber-500' : 'bg-indigo-500'
@@ -764,4 +1071,3 @@ function StorageUsageCard() {
     </div>
   )
 }
-
