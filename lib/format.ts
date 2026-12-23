@@ -74,10 +74,17 @@ export function formatRuleSummary(rule: AlertRule): string {
       return `> ${rule.threshold_stroops} stroops`
     case 'FunctionCalled':
       return rule.function_name || 'function'
+    case 'FunctionCallCount':
+      if (rule.function_name && rule.min_count !== undefined) return `${rule.function_name} >= ${rule.min_count} calls`
+      return rule.function_name || (rule.min_count !== undefined ? `>= ${rule.min_count} calls` : 'function calls')
     case 'AdminFunctionCalled':
       return rule.function_names?.join(', ') || 'admin functions'
     case 'SourceAccountMatch':
       return rule.source_account ? `source: ${rule.source_account.slice(0, 8)}…` : 'source account'
+    case 'MultiSigThreshold':
+      return rule.min_signers !== undefined
+        ? `MultiSigThreshold(>${rule.min_signers} signers)`
+        : 'MultiSigThreshold'
     case 'TimeWindow': {
       const parts: string[] = []
       if (rule.hours_utc?.length) parts.push(`hours: ${rule.hours_utc.join(',')}`)
@@ -130,8 +137,21 @@ export function exportRulesToToml(rules: AlertRule[]): string {
         }
       }
 
+      if (rule.type === 'MultiSigThreshold' && rule.min_signers != null) {
+        lines.push(`min_signers = ${rule.min_signers}`)
+      }
+
       if (rule.type === 'FunctionCalled' && rule.function_name) {
         lines.push(`function_name = "${rule.function_name}"`)
+      }
+
+      if (rule.type === 'FunctionCallCount') {
+        if (rule.function_name) {
+          lines.push(`function_name = "${rule.function_name}"`)
+        }
+        if (rule.min_count != null) {
+          lines.push(`min_count = ${rule.min_count}`)
+        }
       }
 
       if (rule.type === 'AdminFunctionCalled' && rule.function_names?.length) {

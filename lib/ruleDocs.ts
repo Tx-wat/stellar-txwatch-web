@@ -66,6 +66,15 @@ export const RULE_DOCS: Record<AlertRuleType, RuleDoc> = {
     parameters: [{ name: 'Source account', description: 'Stellar account address that must match the transaction source.' }],
     docsHref: `${ALERT_RULES_DOC_BASE}#sourceaccountmatch`,
   },
+  FunctionCallCount: {
+    summary:
+      'Fires when the named function is invoked at least min_count times within a single transaction. Counting is per transaction, not per poll cycle.',
+    parameters: [
+      { name: 'Function name', description: 'Exact exported function name to count. Case-sensitive.' },
+      { name: 'Minimum calls (min_count)', description: 'Whole number greater than 0: the minimum invocations in one transaction.' },
+    ],
+    docsHref: `${ALERT_RULES_DOC_BASE}#functioncallcount`,
+  },
   TimeWindow: {
     summary: 'Fires only when a transaction occurs inside the configured UTC hours or weekdays.',
     parameters: [
@@ -73,6 +82,15 @@ export const RULE_DOCS: Record<AlertRuleType, RuleDoc> = {
       { name: 'Weekdays', description: 'Days on which the rule may fire.' },
     ],
     docsHref: `${ALERT_RULES_DOC_BASE}#timewindow`,
+  },
+  LedgerSequenceRange: {
+    summary:
+      'Fires when the transaction\'s ledger sequence falls within the configured inclusive range.',
+    parameters: [
+      { name: 'From ledger', description: 'Inclusive lower bound of the ledger sequence range.' },
+      { name: 'To ledger', description: 'Inclusive upper bound; must be greater than or equal to the from ledger.' },
+    ],
+    docsHref: `${ALERT_RULES_DOC_BASE}#ledgersequencerange`,
   },
 }
 

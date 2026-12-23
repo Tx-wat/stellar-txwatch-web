@@ -4,6 +4,7 @@ import {
   getContract,
   saveContract,
   deleteContract,
+  saveWebhookTestOutcome,
   getAlerts,
   getAllAlerts,
   getAllAlertsSnapshot as getAllAlertsSnapshotFromStorage,
@@ -28,6 +29,8 @@ export interface StorageAdapter {
   getContract(id: string): Promise<WatchedContract | undefined>
   saveContract(contract: WatchedContract): Promise<void>
   deleteContract(id: string): Promise<void>
+  /** Persists the outcome of a user-triggered webhook test on the contract. */
+  saveWebhookTestOutcome(contractId: string, status: 'ok' | 'failed', at: number): Promise<void>
   getAlerts(contractId: string): Promise<AlertPayload[]>
   getAllAlerts(): Promise<AlertPayload[]>
   /** Most recent alert timestamp per contract_id. */
@@ -70,6 +73,11 @@ export class LocalStorageAdapter implements StorageAdapter {
     deleteContract(id)
     this.notify('contracts')
     this.notify('alerts')
+  }
+
+  async saveWebhookTestOutcome(contractId: string, status: 'ok' | 'failed', at: number) {
+    saveWebhookTestOutcome(contractId, status, at)
+    this.notify('contracts')
   }
 
   async getAlerts(contractId: string) {

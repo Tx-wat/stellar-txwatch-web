@@ -7,6 +7,7 @@ import {
   AlertPayloadSchema,
   RuleTemplateSchema,
 } from '@/lib/schemas'
+import type { CredentialStorageMode } from '@/lib/credentialStorage'
 
 // Types are inferred from the zod schemas in lib/schemas.ts, which are the
 // single source of truth for both compile-time types and runtime validation.
@@ -58,7 +59,8 @@ export interface AppSettings {
 export interface AlertRule {
   /** Rule type - one of: AnyTransaction, LargeTransfer, FunctionCalled, AdminFunctionCalled,
    *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow,
-   *  LedgerSequenceRange. May also be a type the dashboard doesn't yet render — see
+   *  LedgerSequenceRange, FunctionCallCount. May also be a type the dashboard doesn't yet
+   *  render — see
    *  lib/schemas.ts's AlertRuleSchema for why those are preserved rather than rejected. */
   type: AlertRuleType
   /** Optional user-supplied label for this rule (max 60 characters). */
@@ -74,6 +76,11 @@ export interface AlertRule {
   // SourceAccountMatch
   /** Stellar G-address to match against the transaction source account */
   source_account?: string
+  // MultiSigThreshold
+  /** Fires when the envelope carries more than this many decorated signatures (> 0).
+   *  Counts signatures attached to the submitted envelope, not the account's configured
+   *  signers; fee-bump outer and inner envelope signatures both count. */
+  min_signers?: number
   // TimeWindow
   /** UTC hours (0–23) during which the wrapped rule is active */
   hours_utc?: number[]
@@ -81,6 +88,9 @@ export interface AlertRule {
   weekdays?: number[]
   /** Rule type to wrap inside the TimeWindow constraint */
   wrap_rule?: string
+  // FunctionCallCount
+  /** Minimum invocations of `function_name` within a single transaction (≥ 1) */
+  min_count?: number
   // LedgerSequenceRange
   /** Inclusive lower bound of the ledger sequence range */
   ledger_from?: number

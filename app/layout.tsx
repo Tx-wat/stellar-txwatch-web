@@ -17,6 +17,8 @@ import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
 import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 
 export const metadata: Metadata = {
   title: {

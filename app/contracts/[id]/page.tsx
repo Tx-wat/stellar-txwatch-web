@@ -26,21 +26,7 @@ import {
 } from '@/lib/stellar'
 import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { sendTestWebhook } from '@/lib/api'
-import {
-  buildTimeline,
-  getChangeLog,
-  recordContractChange,
-  type ContractChange,
-  type ContractChangeKind,
-} from '@/lib/contractChangeLog'
-import {
-  detectSecretMode,
-  isEnvReference,
-  validateWebhookSecret,
-  EXPORT_SECRET_WARNING_ENV,
-  EXPORT_SECRET_WARNING_PLAINTEXT,
-  type WebhookSecretMode,
-} from '@/lib/webhookSecret'
+import { saveWebhookTestOutcome } from '@/lib/storage'
 import { useEffect, useState, useMemo, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule } from '@/types'

@@ -30,6 +30,16 @@ export function useOnboardingTour() {
     completeTour()
   }
 
+  /** Clears the completion flag and restarts the tour from its first step, via the same storage key as completeTour. */
+  const resetTour = () => {
+    if (showTour) return
+    // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route onboarding flag through storage helper
+    localStorage.removeItem(STORAGE_KEYS.ONBOARDING_COMPLETED)
+    setCurrentStep(0)
+    setIsCompleted(false)
+    setShowTour(true)
+  }
+
   const nextStep = () => {
     if (currentStep < TOUR_STEPS.length - 1) {
       setCurrentStep(currentStep + 1)
@@ -54,5 +64,6 @@ export function useOnboardingTour() {
     previousStep,
     skipTour,
     completeTour,
+    resetTour,
   }
 }
