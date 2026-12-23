@@ -26,6 +26,7 @@ import {
 } from '@/lib/stellar'
 import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { sendTestWebhook } from '@/lib/api'
+import { saveWebhookTestOutcome } from '@/lib/storage'
 import { useEffect, useState, useMemo, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule } from '@/types'
