@@ -1,82 +1,32 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { getApiKey, setApiKey, clearApiKey, getSettings, saveSettings } from '@/lib/storage'
+import { getSettings, saveSettings, getStorageUsage } from '@/lib/storage'
+import {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  type CredentialStorageMode,
+} from '@/lib/credentialStorage'
+import { getQuotaBand } from '@/lib/storageQuota'
 import { testApiConnection } from '@/lib/api'
+import { runMaintenance, MaintenanceReport } from '@/lib/storageMaintenance'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
+import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
+import SettingsSectionNav from '@/components/SettingsSectionNav'
+import { ALERT_SOUND_PRESETS, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME, clampVolume, normalizeSoundPreset, playAlertSound } from '@/lib/alertSounds'
 
 type TestStatus = 'idle' | 'testing' | 'ok' | 'error'
-
-const DOCS_STRATEGY_PATH = '/docs/MOCK_API_STRATEGY.md'
-
-/** Mask a stored credential so no secret material is ever rendered. */
-function maskCredential(key: string): string {
-  if (key.length <= 8) return '•'.repeat(key.length)
-  return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
-}
-
-interface DataSourceState {
-  apiConfigured: boolean
-  hasKey: boolean
-}
-
-/** Derive the human-readable description of the active data source. */
-function describeDataSource({ apiConfigured, hasKey }: DataSourceState): {
-  title: string
-  description: string
-  syncScope: string
-  settingsNote: string
-} {
-  if (apiConfigured && hasKey) {
-    return {
-      title: 'Backend API mode — authenticated',
-      description:
-        'Requests are sent to your configured txwatch-core API URL and authenticated with your stored API key.',
-      syncScope:
-        'Alerts, contracts and watchlists are shared with the backend and stay in sync across machines that use the same API URL and key.',
-      settingsNote:
-        'API key, explorer preference, sound and push notification settings all apply in this mode.',
-    }
-  }
-  if (apiConfigured && !hasKey) {
-    return {
-      title: 'Backend API mode — no API key',
-      description:
-        'A backend API URL is configured, but no API key is stored in this browser. Requests will be sent unauthenticated and may be rejected.',
-      syncScope:
-        'Data is read from the backend, but writes may fail until you save an API key below.',
-      settingsNote:
-        'Explorer preference, sound and push notification settings apply; add an API key to authenticate requests.',
-    }
-  }
-  if (!apiConfigured && hasKey) {
-    return {
-      title: 'Local mode — API key stored but unused',
-      description:
-        'NEXT_PUBLIC_API_URL is not set, so the app runs in local/mock mode. Your stored API key is kept in this browser but is not sent anywhere.',
-      syncScope:
-        'All data lives in this browser\u2019s localStorage only. It is not shared with other machines or browsers.',
-      settingsNote:
-        'Explorer preference, sound and push notification settings apply locally; the API key has no effect until API mode is enabled.',
-    }
-  }
-  return {
-    title: 'Local mode — localStorage only',
-    description:
-      'NEXT_PUBLIC_API_URL is not set and no API key is stored. The app runs entirely in local/mock mode with sample data.',
-    syncScope:
-      'All data lives in this browser\u2019s localStorage only. It is not shared with other machines or browsers.',
-    settingsNote:
-      'Explorer preference, sound and push notification settings apply locally.',
-  }
-}
 
 export default function SettingsPage() {
   const [mounted, setMounted] = useState(false)
   const [apiKey, setApiKeyState] = useState('')
   const [inputKey, setInputKey] = useState('')
   const [revealed, setRevealed] = useState(false)
+  const [apiKeyStorageMode, setApiKeyStorageModeState] = useState<CredentialStorageMode>('local')
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
@@ -89,6 +39,25 @@ export default function SettingsPage() {
   const [soundEnabled, setSoundEnabled] = useState(false)
   const [pushEnabled, setPushEnabled] = useState(false)
 
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [soundPreset, setSoundPreset] = useState(DEFAULT_SOUND_PRESET)
+  const [soundVolume, setSoundVolume] = useState(DEFAULT_SOUND_VOLUME)
+  const [pushEnabled, setPushEnabled] = useState(false)
+  const [notifyAlertFired, setNotifyAlertFired] = useState(true)
+  const [notifyDeliveryFailed, setNotifyDeliveryFailed] = useState(true)
+  const [notificationPermission, setNotificationPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>('default')
+
+  const [maintenanceReport, setMaintenanceReport] = useState<MaintenanceReport | null>(null)
+  const [storageUsage, setStorageUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+
+  // Retention settings (#750) — unset fields fall back to lib/constants.ts defaults.
+  const [retentionDaysInput, setRetentionDaysInput] = useState(String(ALERTS_RETENTION_DAYS))
+  const [perContractCapInput, setPerContractCapInput] = useState(String(MAX_ALERTS_PER_CONTRACT))
+  const [quotaBudgetPercentInput, setQuotaBudgetPercentInput] = useState(
+    String(Math.round(STORAGE_CRITICAL_RATIO * 100))
+  )
+  const [retentionError, setRetentionError] = useState<string | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
   const hasKey = apiKey.length > 0
   const dataSource = describeDataSource({ apiConfigured, hasKey })
@@ -100,10 +69,31 @@ export default function SettingsPage() {
       setApiKeyState(stored)
       setInputKey(stored)
     }
+    setApiKeyStorageModeState(getApiKeyStorageMode())
     const settings = getSettings()
     setExplorerState(settings.explorer)
     setSoundEnabled(!!settings.soundNotification)
+    setSoundPreset(normalizeSoundPreset(settings.soundPreset))
+    setSoundVolume(clampVolume(settings.soundVolume))
     setPushEnabled(!!settings.pushNotification)
+    const ev = settings.notificationEvents
+    setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
+    setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (settings.retention?.retentionDays) {
+      setRetentionDaysInput(String(settings.retention.retentionDays))
+    }
+    if (settings.retention?.perContractCap) {
+      setPerContractCapInput(String(settings.retention.perContractCap))
+    }
+    if (settings.retention?.quotaBudgetPercent) {
+      setQuotaBudgetPercentInput(String(settings.retention.quotaBudgetPercent))
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
+    } else {
+      setNotificationPermission('unsupported')
+    }
+    setStorageUsage(getStorageUsage())
     setMounted(true)
   }, [])
 
@@ -121,13 +111,30 @@ export default function SettingsPage() {
       return
     }
     setSaving(true)
-    setApiKey(trimmed)
+    setApiKey(trimmed, apiKeyStorageMode)
     setApiKeyState(trimmed)
     setSaving(false)
     setEditing(false)
     setTestStatus('idle')
     setTestMessage(null)
     setToast({ message: 'API key saved', type: 'success' })
+  }
+
+  function handleStorageModeChange(mode: CredentialStorageMode) {
+    if (mode === apiKeyStorageMode) return
+    const confirmation = mode === 'session'
+      ? 'Move this API key to session storage? It will be removed when you close this tab.'
+      : 'Move this API key to persistent local storage? It will remain after browser restarts.'
+    if (!window.confirm(confirmation)) return
+
+    setApiKeyStorageMode(mode)
+    setApiKeyStorageModeState(mode)
+    setToast({
+      message: mode === 'session'
+        ? 'API key moved to session storage'
+        : 'API key moved to local storage',
+      type: 'success',
+    })
   }
 
   function handleClear() {
@@ -175,6 +182,29 @@ export default function SettingsPage() {
     setToast({ message: 'Explorer preference saved', type: 'success' })
   }
 
+  function handleSaveRetention() {
+    const retentionDays = Number(retentionDaysInput)
+    const perContractCap = Number(perContractCapInput)
+    const quotaBudgetPercent = Number(quotaBudgetPercentInput)
+
+    if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+      setRetentionError('Retention days must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(perContractCap) || perContractCap <= 0) {
+      setRetentionError('Per-contract cap must be a positive number.')
+      return
+    }
+    if (!Number.isFinite(quotaBudgetPercent) || quotaBudgetPercent <= 0 || quotaBudgetPercent > 100) {
+      setRetentionError('Quota budget must be a percentage between 1 and 100.')
+      return
+    }
+
+    setRetentionError(null)
+    saveSettings({ retention: { retentionDays, perContractCap, quotaBudgetPercent } })
+    setToast({ message: 'Retention settings saved', type: 'success' })
+  }
+
   if (!mounted) return null
 
   return (
@@ -185,6 +215,8 @@ export default function SettingsPage() {
           <h1 className="text-2xl font-bold text-zinc-100">Settings</h1>
           <p className="text-sm text-zinc-500 mt-1">Manage your API key for txwatch-core backend authentication</p>
         </div>
+
+        <SettingsSectionNav />
 
         {/* API Mode banner */}
         <div className={`rounded-lg border px-4 py-3 text-sm ${
@@ -197,91 +229,45 @@ export default function SettingsPage() {
             : '⚠ NEXT_PUBLIC_API_URL is not set. The app is running in local/mock mode. Set NEXT_PUBLIC_API_URL in .env.local to use the backend.'}
         </div>
 
-        {/* Data Source Explanation panel */}
-        <section
-          aria-label="Data source explanation"
-          data-testid="data-source-panel"
-          data-api-configured={apiConfigured ? 'true' : 'false'}
-          data-key-present={hasKey ? 'true' : 'false'}
-          className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4"
-        >
-          <div>
-            <h2 className="text-lg font-semibold text-zinc-100">Data Source</h2>
-            <p className="text-sm text-zinc-500 mt-1">
-              Where txwatch reads and stores your data, and which settings apply.
-            </p>
-          </div>
-
-          <div className={`rounded-lg border px-4 py-3 ${
-            apiConfigured
-              ? 'bg-emerald-500/10 border-emerald-500/20'
-              : 'bg-amber-500/10 border-amber-500/20'
-          }`}>
-            <p className={`text-sm font-medium ${apiConfigured ? 'text-emerald-400' : 'text-amber-400'}`}>
-              {dataSource.title}
-            </p>
-            <p className="text-sm text-zinc-300 mt-1">{dataSource.description}</p>
-          </div>
-
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5">
-              <dt className="text-xs uppercase tracking-wide text-zinc-500">API base URL</dt>
-              <dd className="mt-1 text-zinc-200" data-testid="data-source-api-url">
-                {apiConfigured ? 'Configured (NEXT_PUBLIC_API_URL set)' : 'Not configured'}
-              </dd>
-            </div>
-            <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2.5">
-              <dt className="text-xs uppercase tracking-wide text-zinc-500">Credential</dt>
-              <dd className="mt-1 font-mono text-zinc-200" data-testid="data-source-credential">
-                {hasKey ? maskCredential(apiKey) : 'No API key stored'}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="space-y-2 text-sm text-zinc-400">
-            <p>
-              <span className="text-zinc-300 font-medium">Sync scope: </span>
-              {dataSource.syncScope}
-            </p>
-            <p>
-              <span className="text-zinc-300 font-medium">Settings in this mode: </span>
-              {dataSource.settingsNote}
-            </p>
-          </div>
-
-          <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-4 py-3 text-sm text-zinc-400 space-y-1.5">
-            <p className="text-zinc-300 font-medium">Enabling API mode</p>
-            <ol className="list-decimal list-inside space-y-1">
-              <li>
-                Set <code className="text-zinc-300 font-mono">NEXT_PUBLIC_API_URL</code> in{' '}
-                <code className="text-zinc-300 font-mono">.env.local</code> to your txwatch-core backend URL and restart the app.
-              </li>
-              <li>Enter your API key in the API Key card below and click Save Key.</li>
-              <li>Use Test Connection to verify the backend is reachable with that key.</li>
-            </ol>
-          </div>
-
-          <p className="text-sm text-zinc-400">
-            Learn more in the{' '}
-            <a
-              href={DOCS_STRATEGY_PATH}
-              className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
-            >
-              mock vs. real API strategy docs
-            </a>
-            .
-          </p>
-        </section>
+        {/* Storage usage card */}
+        <StorageUsageCard />
 
         {/* API Key card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-5">
-          <div>
+          <div data-tour-settings-api-key>
             <h2 className="text-lg font-semibold text-zinc-100">API Key</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Stored locally in your browser under <code className="text-zinc-400 font-mono">txwatch_api_key</code>.
-              Sent as a Bearer token on every request to the txwatch-core API.
+              Choose where this bearer credential is stored. Persistent local storage survives browser restarts;
+              session storage is removed when this tab closes.
             </p>
           </div>
+
+          <fieldset>
+            <legend className="block text-sm font-medium text-zinc-300 mb-1.5">Credential storage</legend>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="API key storage mode">
+              {(['local', 'session'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={apiKeyStorageMode === mode}
+                  onClick={() => handleStorageModeChange(mode)}
+                  className={`px-3 py-2 rounded-lg border text-sm transition-colors ${
+                    apiKeyStorageMode === mode
+                      ? 'border-indigo-500 bg-indigo-500/10 text-zinc-100'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {mode === 'local' ? 'Local storage' : 'Session storage'}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">
+              {apiKeyStorageMode === 'session'
+                ? 'Active mode: Session — this key is cleared when the tab closes.'
+                : 'Active mode: Local — this key persists across browser restarts.'}
+            </p>
+          </fieldset>
 
           {apiKey && !editing ? (
             <>
@@ -368,7 +354,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Explorer Preference card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="explorer" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Explorer Preference</h2>
             <p className="text-sm text-zinc-500 mt-1">
@@ -396,7 +382,7 @@ export default function SettingsPage() {
 
         {/* Test Connection card */}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
-          <div>
+          <div data-tour-settings-test-connection>
             <h2 className="text-lg font-semibold text-zinc-100">Test Connection</h2>
             <p className="text-sm text-zinc-500 mt-1">
               Pings the txwatch-core <code className="text-zinc-400 font-mono">/health</code> endpoint with your stored API key.
@@ -445,11 +431,11 @@ export default function SettingsPage() {
         </div>
 
         {/* Sound Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="sound" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Sound Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Play a short audio tone when a new alert arrives via WebSocket.
+              Play a short audio tone when a new alert arrives. Choose a tone and volume that fit your workspace.
             </p>
           </div>
           <label className="inline-flex items-center gap-3 cursor-pointer">
@@ -465,31 +451,317 @@ export default function SettingsPage() {
             />
             <span className="text-sm text-zinc-300">Enable sound notifications</span>
           </label>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Sound</span>
+              <select
+                value={soundPreset}
+                onChange={(e) => {
+                  const next = normalizeSoundPreset(e.target.value)
+                  setSoundPreset(next)
+                  saveSettings({ soundPreset: next })
+                }}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert sound preset"
+              >
+                {ALERT_SOUND_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label} — {p.description}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">
+                Volume <span className="text-zinc-500 font-normal">({Math.round(soundVolume * 100)}%)</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(soundVolume * 100)}
+                onChange={(e) => {
+                  const next = clampVolume(Number(e.target.value) / 100)
+                  setSoundVolume(next)
+                  saveSettings({ soundVolume: next })
+                }}
+                className="w-full accent-indigo-500"
+                aria-label="Alert sound volume"
+              />
+            </label>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => { void playAlertSound({ preset: soundPreset, volume: soundVolume }) }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Preview alert sound"
+            >
+              Preview sound
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Preview uses your selected tone and volume. Sound is played only on a user action or when alerts arrive.
+            </p>
+          </div>
         </div>
 
         {/* Push Notification card */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+        <div id="push" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-semibold text-zinc-100">Browser Push Notifications</h2>
             <p className="text-sm text-zinc-500 mt-1">
-              Send a browser notification when a new alert arrives via WebSocket. Your browser will request permission on the first alert.
+              Control browser notifications for alert events. Permission is requested only after a user action.
             </p>
           </div>
-          <label className="inline-flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={pushEnabled}
-              onChange={(e) => {
-                setPushEnabled(e.target.checked)
-                saveSettings({ pushNotification: e.target.checked })
-              }}
-              className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
-              aria-label="Enable browser push notifications"
-            />
-            <span className="text-sm text-zinc-300">Enable browser push notifications</span>
-          </label>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-zinc-400">Permission:</span>
+            <span
+              data-testid="notification-permission-state"
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium border ${
+                notificationPermission === 'granted'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : notificationPermission === 'denied'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : 'bg-zinc-800 border-zinc-700 text-zinc-300'
+              }`}
+            >
+              {notificationPermission === 'default' ? 'Not requested' : notificationPermission}
+            </span>
+            {notificationPermission === 'default' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (typeof window === 'undefined' || !('Notification' in window)) {
+                    setNotificationPermission('unsupported')
+                    return
+                  }
+                  const perm = await Notification.requestPermission()
+                  setNotificationPermission(perm as 'granted' | 'denied' | 'default')
+                }}
+                className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 transition-colors"
+              >
+                Request permission
+              </button>
+            )}
+            {notificationPermission === 'denied' && (
+              <a
+                href="https://support.google.com/chrome/answer/3220216"
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+              >
+                How to re-enable in browser settings
+              </a>
+            )}
+            {notificationPermission === 'unsupported' && (
+              <span className="text-xs text-zinc-500">This browser does not support notifications.</span>
+            )}
+          </div>
+
+          <div className="space-y-3 pt-1">
+            <p className="text-sm font-medium text-zinc-300">Per-event opt-ins</p>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyAlertFired}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyAlertFired(next)
+                  const push = next || notifyDeliveryFailed
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: next, deliveryFailed: notifyDeliveryFailed },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on alert fired"
+              />
+              <span className="text-sm text-zinc-300">Alert fired (new alert received)</span>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyDeliveryFailed}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setNotifyDeliveryFailed(next)
+                  const push = notifyAlertFired || next
+                  setPushEnabled(push)
+                  saveSettings({
+                    pushNotification: push,
+                    notificationEvents: { alertFired: notifyAlertFired, deliveryFailed: next },
+                  })
+                }}
+                className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-indigo-500 w-4 h-4"
+                aria-label="Notify on delivery failed"
+              />
+              <span className="text-sm text-zinc-300">Delivery failed (webhook delivery error)</span>
+            </label>
+            <p className="text-xs text-zinc-500">
+              Browser notifications are sent only for enabled event types and only when permission is granted.
+            </p>
+          </div>
         </div>
+
+        {/* Alert retention card (#750) */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Alert Retention</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Controls how long alerts are kept and how many are kept per contract. Leave the
+              defaults in place unless you're running into storage limits.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Retention (days)</span>
+              <input
+                type="number"
+                min={1}
+                value={retentionDaysInput}
+                onChange={(e) => setRetentionDaysInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert retention in days"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Max alerts per contract</span>
+              <input
+                type="number"
+                min={1}
+                value={perContractCapInput}
+                onChange={(e) => setPerContractCapInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Maximum alerts per contract"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Quota budget (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={quotaBudgetPercentInput}
+                onChange={(e) => setQuotaBudgetPercentInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Storage quota budget percentage before aggressive pruning"
+              />
+            </label>
+          </div>
+
+          {retentionError && (
+            <p className="text-sm text-red-400" role="alert">{retentionError}</p>
+          )}
+
+          <div>
+            <button
+              type="button"
+              onClick={handleSaveRetention}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+            >
+              Save retention settings
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Takes effect immediately — existing alerts are re-pruned to the new bounds.
+            </p>
+          </div>
+        </div>
+
+        {/* Storage diagnostics card */}
+        <div id="diagnostics" className="bg-zinc-900 scroll-mt-20 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Storage Diagnostics</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Inspect local storage usage and run maintenance (migrate, prune, reconcile, purge orphans).
+            </p>
+          </div>
+
+          <div className="text-sm text-zinc-300">
+            <span className="text-zinc-500">Usage:</span>{' '}
+            <span data-testid="storage-usage">
+              {storageUsage ? `${(storageUsage.usedBytes / 1024).toFixed(1)} KB / ${(storageUsage.quotaBytes / 1024 / 1024).toFixed(1)} MB` : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const report = runMaintenance()
+                setMaintenanceReport(report)
+                setStorageUsage(getStorageUsage())
+                setToast({ message: `Maintenance complete (${report.totalMutations} mutations)`, type: 'success' })
+              }}
+              className="px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-200 transition-colors"
+              aria-label="Run storage maintenance"
+            >
+              Run maintenance
+            </button>
+          </div>
+
+          {maintenanceReport && (
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3 space-y-2" data-testid="maintenance-report">
+              <p className="text-xs text-zinc-400">
+                Last run: {new Date(maintenanceReport.ranAt).toLocaleString()} · Total mutations: {maintenanceReport.totalMutations}
+              </p>
+              <ul className="text-xs text-zinc-300 space-y-1">
+                {maintenanceReport.steps.map((s) => (
+                  <li key={s.step}>
+                    <span className="font-mono text-zinc-400">{s.step}</span>: {s.mutations} mutation(s)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <TemplateLibrary />
       </div>
     </>
   )
 }
+
+function StorageUsageCard() {
+  const [usage, setUsage] = useState<{ usedBytes: number; quotaBytes: number } | null>(null)
+
+  useEffect(() => {
+    setUsage(getStorageUsage())
+  }, [])
+
+  const ratio = usage && usage.quotaBytes > 0 ? Math.min(1, usage.usedBytes / usage.quotaBytes) : 0
+  const band = usage ? getQuotaBand(usage.usedBytes, usage.quotaBytes) : 'ok'
+  const barClass = band === 'critical' ? 'bg-red-500' : band === 'warning' ? 'bg-amber-500' : 'bg-indigo-500'
+
+  return (
+    <div id="storage" className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4 scroll-mt-20">
+      <div>
+        <h2 className="text-lg font-semibold text-zinc-100">Storage Usage</h2>
+        <p className="text-sm text-zinc-500 mt-1">
+          Browser storage used by TxWatch for contracts, alerts and settings.
+        </p>
+      </div>
+      {usage ? (
+        <>
+          <div
+            role="progressbar"
+            aria-label="Storage usage"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(ratio * 100)}
+            className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden"
+          >
+            <div className={`h-full ${barClass}`} style={{ width: `${ratio * 100}%` }} />
+          </div>
+          <p className="text-sm text-zinc-400">
+            {Math.round(ratio * 100)}% of about {(usage.quotaBytes / (1024 * 1024)).toFixed(0)} MB used
+          </p>
+        </>
+      ) : null}
+    </div>
+  )
+}
+

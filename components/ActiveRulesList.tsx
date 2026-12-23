@@ -1,17 +1,64 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertRule } from '@/types'
 import { formatRuleSummary, exportRulesToToml } from '@/lib/format'
 import AlertRuleBadge from '@/components/AlertRuleBadge'
+import {
+  SNOOZE_DURATIONS_MS,
+  cancelSnooze,
+  formatSnoozeRemaining,
+  getSnoozes,
+  onSnoozesChange,
+  ruleSnoozeKey,
+  snoozeRule,
+} from '@/lib/snoozeStore'
 
 interface ActiveRulesListProps {
   rules: AlertRule[]
+  /** When provided, enables per-rule snooze controls keyed by contract+rule identity. */
+  contractId?: string
 }
 
-export default function ActiveRulesList({ rules }: ActiveRulesListProps) {
+const DURATION_OPTIONS: { key: keyof typeof SNOOZE_DURATIONS_MS; label: string }[] = [
+  { key: '15m', label: '15m' },
+  { key: '1h', label: '1h' },
+  { key: '4h', label: '4h' },
+  { key: '24h', label: '24h' },
+]
+
+export default function ActiveRulesList({ rules, contractId }: ActiveRulesListProps) {
   const [showToml, setShowToml] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const [snoozeVersion, setSnoozeVersion] = useState(0)
+
+  const snoozes = useMemo(() => {
+    // snoozeVersion forces refresh when storage changes.
+    void snoozeVersion
+    return getSnoozes(now)
+  }, [now, snoozeVersion])
+
+  const snoozesByRule = useMemo(() => {
+    const map = new Map<string, (typeof snoozes)[number]>()
+    for (const s of snoozes) {
+      if (!contractId || s.contractId === contractId) map.set(s.ruleKey, s)
+    }
+    return map
+  }, [snoozes, contractId])
+
+  useEffect(() => {
+    return onSnoozesChange(() => setSnoozeVersion((v) => v + 1))
+  }, [])
+
+  // Tick only while there is an active snooze for this list, so countdowns stay accurate.
+  useEffect(() => {
+    if (!contractId) return
+    const hasActive = rules.some((r) => snoozesByRule.has(ruleSnoozeKey(r)))
+    if (!hasActive) return
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [contractId, rules, snoozesByRule])
 
   const toml = exportRulesToToml(rules)
 
@@ -23,6 +70,20 @@ export default function ActiveRulesList({ rules }: ActiveRulesListProps) {
     } catch {
       // clipboard API unavailable — fall back silently
     }
+  }
+
+  function handleSnooze(rule: AlertRule, durationKey: keyof typeof SNOOZE_DURATIONS_MS) {
+    if (!contractId) return
+    snoozeRule(contractId, rule, SNOOZE_DURATIONS_MS[durationKey], Date.now())
+    setNow(Date.now())
+    setSnoozeVersion((v) => v + 1)
+  }
+
+  function handleCancelSnooze(rule: AlertRule) {
+    if (!contractId) return
+    cancelSnooze(contractId, ruleSnoozeKey(rule))
+    setNow(Date.now())
+    setSnoozeVersion((v) => v + 1)
   }
 
   return (
@@ -50,20 +111,71 @@ export default function ActiveRulesList({ rules }: ActiveRulesListProps) {
         <p className="text-sm text-zinc-500">No rules configured.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {rules.map((rule, i) => (
-            <div
-              key={i}
-              className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2"
-            >
-              <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
-              {rule.name && (
-                <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-              )}
-              {formatRuleSummary(rule) && (
-                <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-              )}
-            </div>
-          ))}
+          {rules.map((rule, i) => {
+            const ruleKey = ruleSnoozeKey(rule)
+            const activeSnooze = contractId ? snoozesByRule.get(ruleKey) : undefined
+            const remaining = activeSnooze ? formatSnoozeRemaining(activeSnooze.until, now) : null
+            return (
+              <div
+                key={i}
+                className="flex flex-col gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 min-w-[220px]"
+                data-testid="active-rule-row"
+                data-rule-type={rule.type}
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
+                  {rule.name && (
+                    <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
+                  )}
+                  {formatRuleSummary(rule) && (
+                    <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
+                  )}
+                </div>
+
+                {contractId && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {activeSnooze ? (
+                      <>
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-[11px] text-amber-300"
+                          data-testid="snooze-countdown"
+                        >
+                          Snoozed · {remaining}
+                        </span>
+                        <span className="sr-only" aria-live="polite">
+                          {`Snooze active for ${rule.name || rule.type}. ${remaining} remaining.`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelSnooze(rule)}
+                          className="text-[11px] text-zinc-400 hover:text-zinc-100 underline underline-offset-2"
+                          aria-label={`Cancel snooze for ${rule.name || rule.type}`}
+                        >
+                          Cancel snooze
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-zinc-500">Snooze:</span>
+                        {DURATION_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => handleSnooze(rule, opt.key)}
+                            className="px-1.5 py-0.5 rounded text-[11px] text-zinc-400 bg-zinc-800 border border-zinc-700 hover:text-zinc-200 hover:border-zinc-500 transition-colors"
+                            aria-label={`Snooze ${rule.name || rule.type} for ${opt.label}`}
+                            data-testid={`snooze-${opt.key}`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 

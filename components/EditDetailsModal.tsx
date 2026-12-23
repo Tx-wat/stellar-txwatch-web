@@ -1,10 +1,12 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { WatchedContract } from '@/types'
+import { ContractTag, WatchedContract } from '@/types'
 import { isValidUrl } from '@/lib/stellar'
 import { getContracts } from '@/lib/storage'
 import { MAX_NOTES_LENGTH } from '@/lib/constants'
+import { normalizeTags, readStoredTags, validateTags } from '@/lib/tags'
+import TagsEditor from './TagsEditor'
 
 interface EditDetailsModalProps {
   contract: WatchedContract
@@ -18,7 +20,10 @@ export default function EditDetailsModal({ contract, onSave, onClose, existingGr
   const [webhookUrl, setWebhookUrl] = useState(contract.webhook_url)
   const [group, setGroup] = useState(contract.group ?? '')
   const [notes, setNotes] = useState(contract.notes ?? '')
+  const [tags, setTags] = useState<ContractTag[]>(() => readStoredTags(contract.tags))
+  const [tagsAttempted, setTagsAttempted] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const tagErrors = useMemo(() => (tagsAttempted ? validateTags(tags) : []), [tags, tagsAttempted])
 
   const groupOptions = useMemo(() => {
     const source = existingGroups ?? getContracts().map((c) => c.group)
@@ -42,12 +47,20 @@ export default function EditDetailsModal({ contract, onSave, onClose, existingGr
       return
     }
 
+    setTagsAttempted(true)
+    if (validateTags(tags).length > 0) {
+      setError('Fix the highlighted tags before saving')
+      return
+    }
+    const normalizedTags = normalizeTags(tags)
+
     onSave({
       ...contract,
       label: trimmedLabel,
       webhook_url: trimmedUrl,
       group: trimmedGroup || undefined,
       notes: trimmedNotes || undefined,
+      tags: normalizedTags.length > 0 ? normalizedTags : undefined,
     })
   }
 
@@ -56,7 +69,8 @@ export default function EditDetailsModal({ contract, onSave, onClose, existingGr
       label !== contract.label ||
       webhookUrl !== contract.webhook_url ||
       group !== (contract.group ?? '') ||
-      notes !== (contract.notes ?? '')
+      notes !== (contract.notes ?? '') ||
+      JSON.stringify(tags) !== JSON.stringify(contract.tags ?? [])
     if (isDirty) {
       if (confirm('You have unsaved changes. Are you sure you want to discard them?')) onClose()
     } else {
@@ -143,6 +157,20 @@ export default function EditDetailsModal({ contract, onSave, onClose, existingGr
             />
             <p className="text-xs text-zinc-500 mt-1">
               Free-text notes shown on the contract page. Up to {MAX_NOTES_LENGTH} characters.
+            </p>
+          </div>
+
+          <div>
+            <p className="block text-sm font-medium text-zinc-300 mb-2">
+              Tags <span className="text-zinc-500 font-normal">(optional)</span>
+            </p>
+            <TagsEditor
+              tags={tags}
+              onChange={(next) => { setTags(next); setError(null) }}
+              errors={tagErrors}
+            />
+            <p className="text-xs text-zinc-500 mt-1">
+              Keys: letters, digits, ".", "_" or "-". Values are free text. Tags are passed to downstream routing.
             </p>
           </div>
         </div>

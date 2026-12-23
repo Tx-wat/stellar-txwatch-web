@@ -2,12 +2,17 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { WatchedContract } from '@/types'
 import { truncateId, explorerContractUrl } from '@/lib/stellar'
 import NetworkBadge from '@/components/NetworkBadge'
 import WebhookHealthBadge from '@/components/WebhookHealthBadge'
 import CopyButton from '@/components/CopyButton'
-import ContractQrModal from '@/components/ContractQrModal'
+
+const ContractQrModal = dynamic(() => import('@/components/ContractQrModal'), {
+  ssr: false,
+  loading: () => null,
+})
 
 interface ContractHeaderProps {
   contract: WatchedContract
@@ -91,6 +96,8 @@ export default function ContractHeader({
         </button>
         <button
           onClick={onEditRules}
+          onMouseEnter={() => { void import('@/components/RuleBuilder'); void import('@/components/EditRulesModal') }}
+          onFocus={() => { void import('@/components/RuleBuilder'); void import('@/components/EditRulesModal') }}
           className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors"
           data-tour-configure-rules
         >

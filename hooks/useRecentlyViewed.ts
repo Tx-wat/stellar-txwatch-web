@@ -9,6 +9,7 @@ const MAX_ITEMS = 5
 function readIds(): string[] {
   if (typeof window === 'undefined') return []
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route recent-viewed persistence through storage helper
     const raw = window.localStorage.getItem(KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
@@ -21,6 +22,7 @@ function readIds(): string[] {
 function writeIds(ids: string[]): void {
   if (typeof window === 'undefined') return
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route recent-viewed persistence through storage helper
     window.localStorage.setItem(KEY, JSON.stringify(ids))
   } catch {
     // quota exceeded — skip silently

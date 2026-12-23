@@ -2,34 +2,9 @@
 
 import { useEffect, useState } from 'react'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { TOUR_STEPS } from '@/lib/onboardingTourSteps'
 
-export interface TourStep {
-  id: string
-  title: string
-  description: string
-  selector: string
-}
-
-const TOUR_STEPS: TourStep[] = [
-  {
-    id: 'add-contract',
-    title: 'Add Your First Contract',
-    description: 'Click "Add Contract" to register a Soroban contract for monitoring',
-    selector: '[data-tour-add-contract]',
-  },
-  {
-    id: 'configure-rules',
-    title: 'Configure Alert Rules',
-    description: 'Set up rules to trigger alerts on specific contract events',
-    selector: '[data-tour-configure-rules]',
-  },
-  {
-    id: 'test-webhook',
-    title: 'Test Your Webhook',
-    description: 'Send a test payload to verify your webhook endpoint is working',
-    selector: '[data-tour-test-webhook]',
-  },
-]
+export type { TourStep } from '@/lib/onboardingTourSteps'
 
 export function useOnboardingTour() {
   const [isCompleted, setIsCompleted] = useState(false)
@@ -39,6 +14,7 @@ export function useOnboardingTour() {
 
   useEffect(() => {
     setMounted(true)
+    // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route onboarding flag through storage helper
     const completed = localStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETED)
     setIsCompleted(!!completed)
     setShowTour(!completed)

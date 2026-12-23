@@ -2,15 +2,17 @@
 
 import { useEffect, useState, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { WatchedContract, AlertPayload, AlertRule, Network } from '@/types'
+import { WatchedContract, AlertPayload, AlertRule, Network, ContractTag } from '@/types'
 import {
   getContract,
+  getContracts,
   deleteContract,
   getAlerts,
   saveContract,
   restoreContract,
   addAlert,
 } from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
 import {
   truncateId,
   explorerContractUrl,
@@ -35,6 +37,7 @@ import { useAnalytics } from '@/hooks/useAnalytics'
 import { useExplorerPreference } from '@/hooks/useExplorerPreference'
 import { useToastOptional } from '@/components/ToastProvider'
 import { useTimezoneOptional } from '@/components/TimezoneProvider'
+import { useIsOffline } from '@/hooks/useConnectivity'
 import { useContracts } from '@/hooks/useContracts'
 import SyncIndicator from '@/components/SyncIndicator'
 import NetworkBadge from '@/components/NetworkBadge'
@@ -42,7 +45,6 @@ import AlertRuleBadge from '@/components/AlertRuleBadge'
 import CopyButton from '@/components/CopyButton'
 import Button from '@/components/ui/Button'
 import WebhookLog from '@/components/WebhookLog'
-import AlertHeatmap from '@/components/AlertHeatmap'
 import ContractHeader from '@/components/ContractHeader'
 import ContractExpiryBanner from '@/components/ContractExpiryBanner'
 import { fetchContractInstance, fetchLatestLedger } from '@/lib/api'
@@ -52,9 +54,31 @@ import ActiveRulesList from '@/components/ActiveRulesList'
 import EditDetailsModal from '@/components/EditDetailsModal'
 import MetadataSection from '@/components/MetadataSection'
 import { MAX_NOTES_LENGTH } from '@/lib/constants'
+import { normalizeTags, readStoredTags, validateTags } from '@/lib/tags'
+import TagsEditor from '@/components/TagsEditor'
 import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
 import ClearHistoryModal from '@/components/ClearHistoryModal'
+import WebhookTestHistoryPanel from '@/components/WebhookTestHistoryPanel'
+import AlertChipBar from '@/components/AlertChipBar'
+import {
+  deriveAlertChips,
+  filterAlertsByChip,
+  parseChipKey,
+  chipKey,
+  type AlertChip,
+} from '@/lib/alertChips'
+import {
+  getWebhookTestHistory,
+  recordWebhookTestOutcome,
+  pruneWebhookTestHistory,
+  type WebhookTestOutcome,
+} from '@/lib/webhookTestHistory'
+
+const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
+  ssr: false,
+  loading: () => <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 import ContractDetailLoading from './loading'
 
 const LEDGERS_PER_DAY = 17280
@@ -122,6 +146,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const toast = useToastOptional()
   const addToast = toast?.addToast ?? (() => {})
   const timezone = useTimezoneOptional()
+  const offline = useIsOffline()
   const mode = timezone?.mode ?? 'local'
   const toggleMode = timezone?.toggleMode ?? (() => {})
   const tzFormatDate = timezone?.formatDate ?? formatDate
@@ -148,26 +173,38 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
 
 
-  // Tab navigation (issue #629): Overview / Alert Rules / Webhook History,
-  // persisted in the URL hash so a reload or shared link keeps the tab.
+  // Tab navigation (issue #629/#779): Overview / Alert Rules / Webhook History.
+  // Active tab is driven by the `?tab=` query param so deep links and
+  // back/forward navigation work. Invalid values fall back to "overview".
   const TABS = [
     { id: 'overview', label: 'Overview' },
     { id: 'rules', label: 'Alert Rules' },
     { id: 'webhooks', label: 'Webhook History' },
   ] as const
   type TabId = (typeof TABS)[number]['id']
-  const [activeTab, setActiveTab] = useState<TabId>('overview')
+  const TAB_IDS = TABS.map((t) => t.id) as readonly string[]
+  const isTabId = (value: string | null): value is TabId =>
+    !!value && TAB_IDS.includes(value)
 
-  useEffect(() => {
-    const fromHash = window.location.hash.replace('#', '')
-    if (TABS.some((t) => t.id === fromHash)) {
-      setActiveTab(fromHash as TabId)
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const activeTab: TabId = isTabId(tabParam) ? tabParam : 'overview'
+
+  function selectTab(id: TabId, mode: 'push' | 'replace' = 'push') {
+    const params = new URLSearchParams(searchParams.toString())
+    if (id === 'overview') {
+      params.delete('tab')
+    } else {
+      params.set('tab', id)
     }
-  }, [])
-
-  function selectTab(id: TabId) {
-    setActiveTab(id)
-    window.location.hash = id
+    const qs = params.toString()
+    const href = qs ? `${pathname}?${qs}` : pathname
+    if (mode === 'replace') {
+      router.replace(href, { scroll: false })
+    } else {
+      router.push(href, { scroll: false })
+    }
   }
 
   function handleTabKeyDown(e: KeyboardEvent, index: number) {
@@ -190,6 +227,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [editedFallbackWebhookUrl, setEditedFallbackWebhookUrl] = useState('')
   const [editedWebhookSecret, setEditedWebhookSecret] = useState('')
   const [editedNotes, setEditedNotes] = useState('')
+  const [editedTags, setEditedTags] = useState<ContractTag[]>([])
+  const [tagsAttempted, setTagsAttempted] = useState(false)
   const [showWebhookSecret, setShowWebhookSecret] = useState(false)
   const [secretVisible, setSecretVisible] = useState(false)
   const [metadataError, setMetadataError] = useState<string | null>(null)
@@ -249,8 +288,11 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
   const [testLatency, setTestLatency] = useState<number | null>(null)
   const testAbortRef = useRef<AbortController | null>(null)
+  const [testHistory, setTestHistory] = useState<WebhookTestOutcome[]>([])
 
   useEffect(() => {
+    // Maintenance pass: cap stored test history and drop history for deleted contracts (#824)
+    pruneWebhookTestHistory(getContracts().map((stored) => stored.contract_id))
     const c = getContract(params.id)
     if (!c) {
       setContractNotFound(true)
@@ -261,11 +303,23 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     recordView(params.id)
   }, [params.id, recordView])
 
+  const [snoozeTick, setSnoozeTick] = useState(0)
+  useEffect(() => {
+    return onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+  }, [])
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
+  }, [])
+
   const filteredAlerts = useMemo(() => {
-    if (!searchHash) return alerts
+    void snoozeTick
+    const now = Date.now()
+    const visible = alerts.filter((a) => !isAlertSnoozed(a, now))
+    if (!searchHash) return visible
     const searchLower = searchHash.toLowerCase()
-    return alerts.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash])
+    return visible.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, snoozeTick])
 
   useEffect(() => {
     if (!contract) return
@@ -369,6 +423,16 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract?.label])
 
+  useEffect(() => {
+    if (!contract) return
+    setTestHistory(getWebhookTestHistory(contract.contract_id))
+  }, [contract])
+
+  function saveTestOutcome(outcome: WebhookTestOutcome) {
+    if (!contract) return
+    setTestHistory(recordWebhookTestOutcome(contract.contract_id, outcome))
+  }
+
   async function handleTestWebhook() {
     if (!contract) return
     testAbortRef.current?.abort()
@@ -380,7 +444,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     setTestLatency(null)
     const start = performance.now()
     try {
-      const { status, ok } = await sendTestWebhook(
+      const { status, ok, bodyPreview } = await sendTestWebhook(
         contract.webhook_url,
         contract.contract_id,
         contract.network,
@@ -389,9 +453,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       const elapsed = Math.round(performance.now() - start)
       setTestLatency(elapsed)
       setTestStatusCode(status)
-      const outcome = ok ? 'ok' : 'failed'
-      const updated = saveWebhookTestOutcome(contract.id, outcome, Date.now())
-      if (updated) setContract(updated)
+      saveTestOutcome({ at: Date.now(), ok, status, latencyMs: elapsed, bodyPreview })
       if (ok) {
         setTestStatus('ok')
         addToast('Test webhook delivered successfully', 'success')
@@ -406,8 +468,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       setTestLatency(elapsed)
       setTestStatus('error')
       setTestError(err instanceof Error ? err.message : 'Request failed')
-      const updated = saveWebhookTestOutcome(contract.id, 'failed', Date.now())
-      if (updated) setContract(updated)
+      saveTestOutcome({
+        at: Date.now(),
+        ok: false,
+        status: null,
+        latencyMs: elapsed,
+        bodyPreview: '',
+        error: err instanceof Error ? err.message : 'Request failed',
+      })
       addToast(`Test webhook failed: ${err instanceof Error ? err.message : 'Request failed'}`, 'error')
     }
   }
@@ -498,6 +566,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
     setEditedFallbackWebhookUrl(contract!.fallback_webhook_url ?? '')
     setEditedWebhookSecret(contract!.webhook_secret || '')
     setEditedNotes(contract!.notes ?? '')
+    setEditedTags(readStoredTags(contract!.tags))
+    setTagsAttempted(false)
     setShowWebhookSecret(false)
     setMetadataError(null)
     setShowEditMetadata(true)
@@ -535,6 +605,13 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       return
     }
 
+    setTagsAttempted(true)
+    if (validateTags(editedTags).length > 0) {
+      setMetadataError('Fix the highlighted tags before saving')
+      return
+    }
+    const normalizedTags = normalizeTags(editedTags)
+
     // Save changes
     const updated: WatchedContract = {
       ...contract!,
@@ -543,6 +620,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       fallback_webhook_url: trimmedFallbackUrl || undefined,
       webhook_secret: editedWebhookSecret.trim() || undefined,
       notes: editedNotes.trim() || undefined,
+      tags: normalizedTags.length > 0 ? normalizedTags : undefined,
       updated_at: Date.now(),
     }
     saveContract(updated)
@@ -558,7 +636,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       editedWebhookUrl !== contract?.webhook_url ||
       editedFallbackWebhookUrl !== (contract?.fallback_webhook_url ?? '') ||
       editedWebhookSecret !== (contract?.webhook_secret || '') ||
-      editedNotes !== (contract?.notes ?? '')
+      editedNotes !== (contract?.notes ?? '') ||
+      JSON.stringify(editedTags) !== JSON.stringify(contract?.tags ?? [])
     )
   }
 
@@ -736,6 +815,8 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
         hidden={activeTab !== 'overview'}
         className="space-y-8"
       >
+      <WebhookTestHistoryPanel outcomes={testHistory} />
+
       {/* Metadata */}
       <div className="grid sm:grid-cols-3 gap-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
@@ -749,13 +830,14 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                     <button
                       type="button"
                       onClick={handleTestWebhook}
-                      disabled={testStatus === 'sending'}
+                      disabled={testStatus === 'sending' || offline}
                       className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Send a test payload to this webhook endpoint"
+                      title={offline ? 'Unavailable while offline' : 'Send a test payload to this webhook endpoint'}
                       data-tour-test-webhook
                     >
                       {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
                     </button>
+                    {offline && <span className="text-xs text-zinc-500">Offline — test unavailable</span>}
                     <button
                       type="button"
                       onClick={() => { setEditingWebhook(true); setInlineWebhookUrl(contract.webhook_url); setInlineWebhookError(null) }}
@@ -994,8 +1076,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
       >
       {/* Active Rules */}
       <div>
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-lg font-semibold text-zinc-100">Active Rules</h2>
+        <div className="flex items-center justify-end gap-2 mb-3">
           {contract.rules.length > 0 && (
             <button
               type="button"
@@ -1006,23 +1087,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
             </button>
           )}
         </div>
-        {contract.rules.length === 0 ? (
-          <p className="text-sm text-zinc-500">No rules configured.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {contract.rules.map((rule, i) => (
-              <div key={i} className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2">
-                <AlertRuleBadge type={rule.type} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ActiveRulesList rules={contract.rules} contractId={contract.contract_id} />
       </div>
 
       {/* Activity Heatmap */}
@@ -1070,6 +1135,7 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
           </div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
+          <AlertChipBar chips={alertChips} active={activeAlertChip} onSelect={selectAlertChip} />
           <WebhookLog alerts={filteredAlerts} network={contract.network} />
         </div>
       </div>
@@ -1267,6 +1333,16 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
                 <p className="text-xs text-zinc-500 mt-1">
                   Free-text notes shown on this page. Up to {MAX_NOTES_LENGTH} characters.
                 </p>
+              </div>
+
+              {/* Tags field */}
+              <div>
+                <p className="block text-sm font-medium text-zinc-300 mb-2">Tags (Optional)</p>
+                <TagsEditor
+                  tags={editedTags}
+                  onChange={(next) => { setEditedTags(next); setMetadataError(null) }}
+                  errors={tagsAttempted ? validateTags(editedTags) : []}
+                />
               </div>
             </div>
 
