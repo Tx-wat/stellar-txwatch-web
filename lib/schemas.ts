@@ -15,6 +15,7 @@ export const AlertRuleTypeSchema = z.enum([
   'SourceAccountMatch',
   'TimeWindow',
   'LedgerSequenceRange',
+  'FunctionCallCount',
 ])
 
 // `type` is intentionally `z.string()` rather than `AlertRuleTypeSchema`, and
@@ -41,6 +42,8 @@ export const AlertRuleSchema = z
     hours_utc: z.array(z.number()).optional(),
     weekdays: z.array(z.number()).optional(),
     wrap_rule: z.string().optional(),
+    // FunctionCallCount
+    min_count: z.number().optional(),
     // LedgerSequenceRange
     ledger_from: z.number().optional(),
     ledger_to: z.number().optional(),

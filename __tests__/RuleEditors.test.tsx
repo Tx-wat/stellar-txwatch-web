@@ -8,6 +8,7 @@ import FunctionCalledEditor from '@/components/rules/FunctionCalledEditor'
 import AdminFunctionCalledEditor from '@/components/rules/AdminFunctionCalledEditor'
 import SourceAccountMatchEditor from '@/components/rules/SourceAccountMatchEditor'
 import TimeWindowEditor from '@/components/rules/TimeWindowEditor'
+import FunctionCallCountEditor from '@/components/rules/FunctionCallCountEditor'
 import { RULE_EDITOR_REGISTRY } from '@/components/rules/registry'
 
 const baseCtx = {
@@ -65,11 +66,21 @@ describe('Rule editor components (registry extraction)', () => {
     expect(screen.getByPlaceholderText('e.g. 0, 1, 2, 3, 4')).toBeInTheDocument()
   })
 
+  it('FunctionCallCountEditor renders function name and count inputs and updates the draft', () => {
+    const updateDraft = vi.fn()
+    render(<FunctionCallCountEditor draft={{ type: 'FunctionCallCount' }} updateDraft={updateDraft} ctx={baseCtx} />)
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    expect(updateDraft).toHaveBeenCalledWith({ function_name: 'mint' })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '4' } })
+    expect(updateDraft).toHaveBeenCalledWith({ min_count: 4 })
+  })
+
   it('registry maps every rule type and exposes editors for parameterized types', () => {
     expect(Object.keys(RULE_EDITOR_REGISTRY)).toEqual(
-      expect.arrayContaining(['AnyTransaction', 'LargeTransfer', 'FunctionCalled', 'AdminFunctionCalled', 'TransactionFailed', 'HighFee', 'SorobanInvocation', 'InsufficientFunds', 'SourceAccountMatch', 'TimeWindow'])
+      expect.arrayContaining(['AnyTransaction', 'LargeTransfer', 'FunctionCalled', 'AdminFunctionCalled', 'TransactionFailed', 'HighFee', 'SorobanInvocation', 'InsufficientFunds', 'SourceAccountMatch', 'TimeWindow', 'FunctionCallCount'])
     )
     expect(RULE_EDITOR_REGISTRY.LargeTransfer.Editor).toBeTruthy()
+    expect(RULE_EDITOR_REGISTRY.FunctionCallCount.Editor).toBeTruthy()
     expect(RULE_EDITOR_REGISTRY.AnyTransaction.Editor).toBeNull()
   })
 })

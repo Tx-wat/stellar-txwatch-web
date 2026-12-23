@@ -74,6 +74,9 @@ export function formatRuleSummary(rule: AlertRule): string {
       return `> ${rule.threshold_stroops} stroops`
     case 'FunctionCalled':
       return rule.function_name || 'function'
+    case 'FunctionCallCount':
+      if (rule.function_name && rule.min_count !== undefined) return `${rule.function_name} >= ${rule.min_count} calls`
+      return rule.function_name || (rule.min_count !== undefined ? `>= ${rule.min_count} calls` : 'function calls')
     case 'AdminFunctionCalled':
       return rule.function_names?.join(', ') || 'admin functions'
     case 'SourceAccountMatch':
@@ -132,6 +135,15 @@ export function exportRulesToToml(rules: AlertRule[]): string {
 
       if (rule.type === 'FunctionCalled' && rule.function_name) {
         lines.push(`function_name = "${rule.function_name}"`)
+      }
+
+      if (rule.type === 'FunctionCallCount') {
+        if (rule.function_name) {
+          lines.push(`function_name = "${rule.function_name}"`)
+        }
+        if (rule.min_count != null) {
+          lines.push(`min_count = ${rule.min_count}`)
+        }
       }
 
       if (rule.type === 'AdminFunctionCalled' && rule.function_names?.length) {

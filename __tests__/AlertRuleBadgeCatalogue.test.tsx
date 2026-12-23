@@ -65,7 +65,7 @@ const CATALOGUE: Record<AlertRuleType, Expectation> = {
   },
   InsufficientFunds: {
     label: 'Insufficient Funds',
-    colorClass: 'bg-yellow-500/20',
+    colorClass: 'bg-amber-500/20',
     description: 'Alert when a transaction fails due to insufficient funds',
   },
   SourceAccountMatch: {
@@ -77,6 +77,16 @@ const CATALOGUE: Record<AlertRuleType, Expectation> = {
     label: 'Time Window',
     colorClass: 'bg-sky-500/20',
     description: 'Alert only when transactions occur within specified hours or days',
+  },
+  LedgerSequenceRange: {
+    label: 'Ledger Range',
+    colorClass: 'bg-emerald-500/20',
+    description: "Alert when the transaction's ledger sequence falls within a configured range",
+  },
+  FunctionCallCount: {
+    label: 'Function Calls',
+    colorClass: 'bg-fuchsia-500/20',
+    description: 'Alert when a function is called repeatedly within a single transaction',
   },
 }
 
