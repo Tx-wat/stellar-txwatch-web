@@ -18,7 +18,7 @@
   "dependencies": {
     "@stellar/freighter-api": "^2.0.0",
     "@stellar/stellar-sdk": "^15.1.0",
-    "@tanstack/react-virtual": "3.13.2",
+    "@tanstack/react-virtual": "3.15.4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
