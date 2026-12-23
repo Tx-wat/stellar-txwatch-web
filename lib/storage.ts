@@ -585,6 +585,35 @@ export function saveContract(contract: WatchedContract): void {
   }
 }
 
+export type WebhookTestStatus = 'ok' | 'failed'
+
+/**
+ * Persist the outcome of a user-triggered webhook test on the contract
+ * metadata. Performs a single load-modify-save so the status, timestamp and
+ * `updated_at` are written atomically, then notifies contract listeners once.
+ * Returns the updated contract, or `undefined` when the contract is unknown.
+ */
+export function saveWebhookTestOutcome(
+  contractId: string,
+  status: WebhookTestStatus,
+  at: number = Date.now()
+): WatchedContract | undefined {
+  const contracts = getContracts()
+  const index = contracts.findIndex((c) => c.id === contractId)
+  if (index < 0) return undefined
+
+  const updated: WatchedContract = {
+    ...contracts[index],
+    lastWebhookTestStatus: status,
+    lastWebhookTestAt: at,
+    updated_at: Date.now(),
+  }
+  const next = contracts.map((c, i) => (i === index ? updated : c))
+  save(CONTRACTS_KEY, next)
+  notify(CONTRACTS_KEY)
+  return updated
+}
+
 /** Re-insert a previously removed contract without changing its snapshot. */
 export function restoreContract(contract: WatchedContract): void {
   const contracts = getContracts().filter((c) => c.id !== contract.id)

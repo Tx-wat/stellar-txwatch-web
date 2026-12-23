@@ -57,9 +57,9 @@ export interface AppSettings {
  */
 export interface AlertRule {
   /** Rule type - one of: AnyTransaction, LargeTransfer, FunctionCalled, AdminFunctionCalled,
-   *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch,
-   *  MultiSigThreshold, TimeWindow, LedgerSequenceRange. May also be a type the dashboard
-   *  doesn't yet render — see
+   *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow,
+   *  LedgerSequenceRange, FunctionCallCount. May also be a type the dashboard doesn't yet
+   *  render — see
    *  lib/schemas.ts's AlertRuleSchema for why those are preserved rather than rejected. */
   type: AlertRuleType
   /** Optional user-supplied label for this rule (max 60 characters). */
@@ -87,6 +87,9 @@ export interface AlertRule {
   weekdays?: number[]
   /** Rule type to wrap inside the TimeWindow constraint */
   wrap_rule?: string
+  // FunctionCallCount
+  /** Minimum invocations of `function_name` within a single transaction (≥ 1) */
+  min_count?: number
   // LedgerSequenceRange
   /** Inclusive lower bound of the ledger sequence range */
   ledger_from?: number

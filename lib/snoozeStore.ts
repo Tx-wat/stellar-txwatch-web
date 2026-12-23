@@ -92,6 +92,7 @@ export function ruleSnoozeKey(rule: AlertRule): string {
     threshold: rule.threshold ?? null,
     threshold_stroops: rule.threshold_stroops ?? null,
     function_name: rule.function_name ?? null,
+    min_count: rule.min_count ?? null,
     function_names: rule.function_names ?? null,
     source_account: rule.source_account ?? null,
     min_signers: rule.min_signers ?? null,

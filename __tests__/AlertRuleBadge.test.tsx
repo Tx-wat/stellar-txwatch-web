@@ -22,6 +22,7 @@ const VARIANTS: Array<{ type: AlertRuleType; label: string; colorClass: string }
   { type: 'HighFee', label: 'High Fee', colorClass: 'bg-yellow-500/20' },
   { type: 'SorobanInvocation',   label: 'Soroban Invoke',      colorClass: 'bg-violet-500/20'  },
   { type: 'InsufficientFunds',   label: 'Insufficient Funds',  colorClass: 'bg-amber-500/20'  },
+  { type: 'FunctionCallCount',   label: 'Function Calls',      colorClass: 'bg-fuchsia-500/20' },
   { type: 'SourceAccountMatch',  label: 'Source Account',      colorClass: 'bg-teal-500/20'    },
   { type: 'TimeWindow',          label: 'Time Window',         colorClass: 'bg-sky-500/20'     },
 ]

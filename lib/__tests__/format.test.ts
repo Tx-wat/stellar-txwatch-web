@@ -137,14 +137,15 @@ describe('formatRuleSummary', () => {
     expect(formatRuleSummary(rule)).toBe('> 100000 stroops')
   })
 
-  it('formats MultiSigThreshold with its computed label', () => {
-    const rule: AlertRule = { type: 'MultiSigThreshold', min_signers: 2 }
-    expect(formatRuleSummary(rule)).toBe('MultiSigThreshold(>2 signers)')
+  it('formats FunctionCallCount with its function name and minimum count', () => {
+    const rule: AlertRule = { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }
+    expect(formatRuleSummary(rule)).toBe('mint >= 3 calls')
   })
 
-  it('falls back to the bare type name for MultiSigThreshold without min_signers', () => {
-    const rule: AlertRule = { type: 'MultiSigThreshold' }
-    expect(formatRuleSummary(rule)).toBe('MultiSigThreshold')
+  it('falls back gracefully for FunctionCallCount without a name or count', () => {
+    expect(formatRuleSummary({ type: 'FunctionCallCount' })).toBe('function calls')
+    expect(formatRuleSummary({ type: 'FunctionCallCount', function_name: 'mint' })).toBe('mint')
+    expect(formatRuleSummary({ type: 'FunctionCallCount', min_count: 2 })).toBe('>= 2 calls')
   })
 
   it('covers every AlertRuleType variant', () => {
@@ -163,9 +164,11 @@ describe('formatRuleSummary', () => {
 })
 
 describe('exportRulesToToml', () => {
-  it('exports MultiSigThreshold with min_signers', () => {
-    const rule: AlertRule = { type: 'MultiSigThreshold', min_signers: 2 }
-    expect(exportRulesToToml([rule])).toBe('[[rules]]\ntype = "MultiSigThreshold"\nmin_signers = 2\n')
+  it('exports FunctionCallCount with function_name and min_count', () => {
+    const rule: AlertRule = { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }
+    expect(exportRulesToToml([rule])).toBe(
+      '[[rules]]\ntype = "FunctionCallCount"\nfunction_name = "mint"\nmin_count = 3\n'
+    )
   })
 })
 

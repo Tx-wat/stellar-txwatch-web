@@ -8,6 +8,7 @@ import { formatDate as defaultFormatDate, formatRelativeTime } from '@/lib/forma
 import { useTimezone } from './TimezoneProvider'
 import { getTodayAlertCount, onAlertsChange } from '@/lib/storage'
 import { getDailyAlertCounts } from '@/lib/storage'
+import WebhookHealthBadge from './WebhookHealthBadge'
 
 /** Pure SVG sparkline showing the last 7 days of alert activity. */
 function ActivitySparkline({ contractId }: { contractId: string }) {
@@ -238,6 +239,14 @@ function ContractCard({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span>No webhook configured</span>
+          </div>
+        )}
+        {hasWebhook && (
+          <div className="mb-3 flex items-center gap-1.5">
+            <WebhookHealthBadge
+              status={contract.lastWebhookTestStatus}
+              testedAt={contract.lastWebhookTestAt}
+            />
           </div>
         )}
 

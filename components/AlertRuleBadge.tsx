@@ -9,8 +9,10 @@ interface AlertRuleBadgeProps {
   asset?: string
   /** Optional user-supplied rule name, prefixed onto the tooltip when present. */
   name?: string
-  /** Optional MultiSigThreshold min_signers, used to parameterise the tooltip. */
-  minSigners?: number
+  /** Optional FunctionCallCount function name, used to parameterise the tooltip. */
+  functionName?: string
+  /** Optional FunctionCallCount min_count, used to parameterise the tooltip. */
+  minCount?: number
 }
 
 const UNKNOWN_STYLE = 'bg-zinc-700/40 text-zinc-300 border-zinc-600'
@@ -29,6 +31,7 @@ export const ALERT_RULE_BADGE_STYLES: Record<AlertRuleType, string> = {
   MultiSigThreshold: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
   TimeWindow: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
   LedgerSequenceRange: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+  FunctionCallCount: 'bg-fuchsia-500/20 text-fuchsia-400 border-fuchsia-500/30',
 }
 
 export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
@@ -44,6 +47,7 @@ export const ALERT_RULE_BADGE_LABELS: Record<AlertRuleType, string> = {
   MultiSigThreshold: 'MultiSig Threshold',
   TimeWindow: 'Time Window',
   LedgerSequenceRange: 'Ledger Range',
+  FunctionCallCount: 'Function Calls',
 }
 
 const descriptions: Record<AlertRuleType, string> = {
@@ -61,11 +65,18 @@ const descriptions: Record<AlertRuleType, string> = {
   TimeWindow: 'Alert only when transactions occur within specified hours or days',
   LedgerSequenceRange:
     "Alert when the transaction's ledger sequence falls within a configured range",
+  FunctionCallCount: 'Alert when a function is called repeatedly within a single transaction',
 }
 
 let tooltipIdCounter = 0
 
-export default function AlertRuleBadge({ type, asset, name, minSigners }: AlertRuleBadgeProps) {
+export default function AlertRuleBadge({
+  type,
+  asset,
+  name,
+  functionName,
+  minCount,
+}: AlertRuleBadgeProps) {
   const [showTooltip, setShowTooltip] = useState(false)
   const [tooltipId] = useState(() => `alert-rule-tooltip-${++tooltipIdCounter}`)
 
@@ -78,8 +89,8 @@ export default function AlertRuleBadge({ type, asset, name, minSigners }: AlertR
     ? UNKNOWN_DESCRIPTION
     : type === 'LargeTransfer' && asset
       ? 'Alert when a transfer exceeds the specified token threshold'
-      : type === 'MultiSigThreshold' && minSigners !== undefined
-        ? `Alert when a transaction envelope carries more than ${minSigners} signers`
+      : type === 'FunctionCallCount' && functionName && minCount !== undefined
+        ? `Alert when ${functionName} is called at least ${minCount} times in a single transaction`
         : descriptions[type]
   const description = name ? `"${name}" — ${baseDescription}` : baseDescription
 

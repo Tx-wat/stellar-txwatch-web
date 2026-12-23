@@ -15,11 +15,12 @@ describe('validateRule', () => {
     expect(validateRule(rule)).toBeNull();
   });
 
-  it('flags MultiSigThreshold rules missing a signer count or below 1', () => {
-    expect(validateRule({ type: 'MultiSigThreshold' } as AlertRule)).toBe('Enter a valid signer count');
-    expect(validateRule({ type: 'MultiSigThreshold', min_signers: 0 } as AlertRule)).toBe('Minimum signers must be at least 1');
-    expect(validateRule({ type: 'MultiSigThreshold', min_signers: 1.5 } as AlertRule)).toBe('Minimum signers must be at least 1');
-    expect(validateRule({ type: 'MultiSigThreshold', min_signers: 2 } as AlertRule)).toBeNull();
+  it('flags FunctionCallCount rules missing a name or a valid count', () => {
+    expect(validateRule({ type: 'FunctionCallCount', min_count: 3 } as AlertRule)).toBe('Function name is required');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint' } as AlertRule)).toBe('Enter a valid call count');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 0 } as AlertRule)).toBe('Minimum call count must be at least 1');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 1.5 } as AlertRule)).toBe('Minimum call count must be at least 1');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 } as AlertRule)).toBeNull();
   });
 
   it('flags FunctionCalled rules missing a function name', () => {

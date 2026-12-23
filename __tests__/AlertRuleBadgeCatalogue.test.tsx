@@ -78,15 +78,15 @@ const CATALOGUE: Record<AlertRuleType, Expectation> = {
     colorClass: 'bg-sky-500/20',
     description: 'Alert only when transactions occur within specified hours or days',
   },
-  MultiSigThreshold: {
-    label: 'MultiSig Threshold',
-    colorClass: 'bg-purple-500/20',
-    description: 'Alert when a transaction envelope carries more signers than the configured threshold',
-  },
   LedgerSequenceRange: {
     label: 'Ledger Range',
     colorClass: 'bg-emerald-500/20',
     description: "Alert when the transaction's ledger sequence falls within a configured range",
+  },
+  FunctionCallCount: {
+    label: 'Function Calls',
+    colorClass: 'bg-fuchsia-500/20',
+    description: 'Alert when a function is called repeatedly within a single transaction',
   },
 }
 

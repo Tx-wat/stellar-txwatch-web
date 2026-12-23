@@ -36,6 +36,8 @@ export default function SettingsPage() {
   const testAbortRef = useRef<AbortController | null>(null)
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
 
   const [soundEnabled, setSoundEnabled] = useState(false)
   const [soundPreset, setSoundPreset] = useState(DEFAULT_SOUND_PRESET)
@@ -57,6 +59,8 @@ export default function SettingsPage() {
   const [retentionError, setRetentionError] = useState<string | null>(null)
 
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
+  const hasKey = apiKey.length > 0
+  const dataSource = describeDataSource({ apiConfigured, hasKey })
 
   // Hydrate stored key and settings on client mount
   useEffect(() => {
@@ -97,8 +101,7 @@ export default function SettingsPage() {
   useEffect(() => () => testAbortRef.current?.abort(), [])
 
   function maskKey(key: string): string {
-    if (key.length <= 8) return '•'.repeat(key.length)
-    return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
+    return maskCredential(key)
   }
 
   function handleSave() {
