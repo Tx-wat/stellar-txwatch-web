@@ -492,6 +492,107 @@ describe('RuleBuilder', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  // ── FunctionCallCount (issue #729) ──────────────────────────────────────────
+
+  it('lists FunctionCallCount and shows the function name and count inputs', () => {
+    render(<Harness />)
+    expect(screen.getByRole('option', { name: /FunctionCallCount/ })).toBeInTheDocument()
+    selectType('FunctionCallCount')
+    expect(screen.getByPlaceholderText('e.g. mint')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('e.g. 3')).toBeInTheDocument()
+    expect(screen.getByText(/per transaction, not per poll cycle/)).toBeInTheDocument()
+  })
+
+  it('errors when FunctionCallCount has a blank function name', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a function name')).toBeInTheDocument()
+  })
+
+  it('rejects an invalid FunctionCallCount function name', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: '1bad-name' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(
+      screen.getByText(/function name must start with a letter or underscore/i)
+    ).toBeInTheDocument()
+  })
+
+  it('errors when FunctionCallCount has no call count and rejects a count below 1', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a valid call count')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Minimum call count must be at least 1')).toBeInTheDocument()
+  })
+
+  it('adds a valid FunctionCallCount rule and shows its summary and badge', () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 },
+    ])
+    expect(screen.getByText('mint >= 3 calls')).toBeInTheDocument()
+    expect(screen.getByText('Function Calls')).toBeInTheDocument()
+  })
+
+  it('populates the FunctionCallCount draft when editing and replaces it on update', () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[{ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }]}
+        onChange={onChange}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /edit rule/i }))
+    expect(screen.getByRole('combobox', { name: 'Rule type' })).toHaveValue('FunctionCallCount')
+    expect(screen.getByPlaceholderText('e.g. mint')).toHaveValue('mint')
+    expect(screen.getByPlaceholderText('e.g. 3')).toHaveValue(3)
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'burn' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /update rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'FunctionCallCount', function_name: 'burn', min_count: 5 },
+    ])
+    expect(screen.getByText('burn >= 5 calls')).toBeInTheDocument()
+    expect(screen.queryByText('mint >= 3 calls')).not.toBeInTheDocument()
+  })
+
+  it('warns on duplicate FunctionCallCount rules but allows the same function with a different count', () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[{ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }]}
+        onChange={onChange}
+      />
+    )
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('This rule already exists')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenLastCalledWith([
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 },
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 4 },
+    ])
+  })
+
   // ── Shared flows ────────────────────────────────────────────────────────────
 
   it('warns on duplicate rules and does not add them', () => {
@@ -565,7 +666,7 @@ describe('RuleBuilder', () => {
   // ── Unsupported rule type preservation (issue #732) ────────────────────────
 
   it('renders an unknown rule type as preserved-as-is instead of dropping or rewriting it', () => {
-    const unsupported = { type: 'FunctionCallCount', max_calls: 5 } as unknown as AlertRule
+    const unsupported = { type: 'SuccessRateThreshold', window_txs: 100, min_success_ratio: 0.95 } as unknown as AlertRule
     render(<Harness initial={[unsupported]} />)
     expect(screen.getByText('Unsupported rule type — preserved as-is')).toBeInTheDocument()
     expect(screen.getByText(JSON.stringify(unsupported))).toBeInTheDocument()
@@ -574,7 +675,9 @@ describe('RuleBuilder', () => {
   })
 
   it('round-trips an unsupported rule byte-equal while adding and removing other rules', () => {
-    const unsupported = { type: 'MultiSigThreshold', signers: ['A', 'B'], min_sign: 2 } as unknown as AlertRule
+    // FunctionCallCount is supported since #729; use a still-unsupported core
+    // rule type (SuccessRateThreshold) as the preserved-as-is example instead.
+    const unsupported = { type: 'SuccessRateThreshold', window_txs: 100, min_success_ratio: 0.95 } as unknown as AlertRule
     const onChange = vi.fn()
     render(
       <Harness

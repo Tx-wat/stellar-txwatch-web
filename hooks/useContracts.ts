@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import { WatchedContract } from '@/types'
 import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { checkContractExists } from '@/lib/stellar'
@@ -61,19 +61,31 @@ export async function checkContractsExistence(
 
 const UNDO_WINDOW_MS = 8000
 
+const EMPTY_CONTRACTS: WatchedContract[] = []
+
+function subscribeToContracts(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  return onContractsChange(callback)
+}
+
+function getServerContractsSnapshot(): WatchedContract[] {
+  return EMPTY_CONTRACTS
+}
+
+/**
+ * Reads directly from lib/storage.ts (not useStorageAdapter) so this hook
+ * keeps working when rendered outside a StorageProvider, e.g. in tests.
+ */
 export function useContracts() {
-  const [contracts, setContracts] = useState<WatchedContract[]>(() =>
-    typeof window === 'undefined' ? [] : getContracts()
+  const contracts = useSyncExternalStore(
+    subscribeToContracts,
+    getContractsSnapshot,
+    getServerContractsSnapshot
   )
   const [missingIds, setMissingIds] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
-
-  const refresh = useCallback(() => {
-    setContracts(getContracts())
-    setLoading(false)
-  }, [])
 
   const syncFromApi = useCallback(async () => {
     if (!isApiConfigured()) return
@@ -81,7 +93,6 @@ export function useContracts() {
     try {
       const remote = await fetchContractsFromApi()
       for (const contract of remote) saveContract(contract)
-      refresh()
       setSyncStatus('synced')
       setLastSyncedAt(Date.now())
     } catch {
@@ -100,7 +111,6 @@ export function useContracts() {
 
   async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)
-    refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
       try {
@@ -115,7 +125,6 @@ export function useContracts() {
 
   async function remove(id: string): Promise<void> {
     deleteContract(id)
-    refresh()
     if (isApiConfigured()) {
       setSyncStatus('syncing')
       try {
@@ -130,13 +139,15 @@ export function useContracts() {
 
   function update(contract: WatchedContract) {
     saveContract(contract)
-    refresh()
   }
 
   function removeMissing() {
     missingIds.forEach((id) => deleteContract(id))
     setMissingIds([])
-    refresh()
+  }
+
+  function refresh() {
+    setLoading(false)
   }
 
   return {

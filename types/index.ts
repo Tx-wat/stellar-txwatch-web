@@ -25,6 +25,17 @@ export interface NotificationEventToggles {
   deliveryFailed: boolean
 }
 
+/** User-tunable alert retention/quota bounds. Unset fields fall back to the
+ *  compile-time defaults in lib/constants.ts. */
+export interface RetentionSettings {
+  /** Days to keep an alert before it's pruned. */
+  retentionDays?: number
+  /** Max stored alerts kept per contract. */
+  perContractCap?: number
+  /** Percentage (0-100) of the storage quota at which aggressive pruning kicks in. */
+  quotaBudgetPercent?: number
+}
+
 export interface AppSettings {
   explorer: ExplorerId
   soundNotification: boolean
@@ -35,12 +46,10 @@ export interface AppSettings {
   pushNotification?: boolean
   /** Per-event browser notification opt-ins. Defaults preserve legacy pushNotification behavior. */
   notificationEvents?: NotificationEventToggles
-  /** Mirrors the credential storage mode actually persisted via lib/credentialStorage. */
-  apiKeyStorageMode?: CredentialStorageMode
-  /** Mirrors the credential storage mode actually persisted via lib/credentialStorage. */
-  streamTokenStorageMode?: CredentialStorageMode
-  /** Core engine's SSE stream endpoint base URL (http/https), e.g. http://localhost:8081. */
-  streamUrl?: string
+  apiKeyStorageMode?: 'local' | 'session'
+  streamTokenStorageMode?: 'local' | 'session'
+  /** User-tunable retention/quota overrides. Absent means "use the compile-time defaults". */
+  retention?: RetentionSettings
 }
 
 /** Alert rule configuration for monitoring contract events.
@@ -50,7 +59,8 @@ export interface AppSettings {
 export interface AlertRule {
   /** Rule type - one of: AnyTransaction, LargeTransfer, FunctionCalled, AdminFunctionCalled,
    *  TransactionFailed, SorobanInvocation, InsufficientFunds, SourceAccountMatch, TimeWindow,
-   *  LedgerSequenceRange. May also be a type the dashboard doesn't yet render — see
+   *  LedgerSequenceRange, FunctionCallCount. May also be a type the dashboard doesn't yet
+   *  render — see
    *  lib/schemas.ts's AlertRuleSchema for why those are preserved rather than rejected. */
   type: AlertRuleType
   /** Optional user-supplied label for this rule (max 60 characters). */
@@ -66,6 +76,11 @@ export interface AlertRule {
   // SourceAccountMatch
   /** Stellar G-address to match against the transaction source account */
   source_account?: string
+  // MultiSigThreshold
+  /** Fires when the envelope carries more than this many decorated signatures (> 0).
+   *  Counts signatures attached to the submitted envelope, not the account's configured
+   *  signers; fee-bump outer and inner envelope signatures both count. */
+  min_signers?: number
   // TimeWindow
   /** UTC hours (0–23) during which the wrapped rule is active */
   hours_utc?: number[]
@@ -73,6 +88,9 @@ export interface AlertRule {
   weekdays?: number[]
   /** Rule type to wrap inside the TimeWindow constraint */
   wrap_rule?: string
+  // FunctionCallCount
+  /** Minimum invocations of `function_name` within a single transaction (≥ 1) */
+  min_count?: number
   // LedgerSequenceRange
   /** Inclusive lower bound of the ledger sequence range */
   ledger_from?: number
@@ -123,6 +141,11 @@ export interface WatchedContract {
 export type DeliveryStatus = 'delivered' | 'retrying' | 'failed'
 
 export interface AlertPayload {
+  /** Stable identity derived from the core idempotency key
+   *  ({contract_id}:{transaction_hash}:{rule_type}). Always present on alerts
+   *  added via addAlert() or backfilled by the v4 migration; used for
+   *  dedupe, delivery-status upserts, and React list keys. */
+  id: string
   /** User-defined contract label */
   label: string
   /** Soroban contract ID */

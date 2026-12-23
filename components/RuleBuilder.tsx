@@ -78,6 +78,11 @@ function evaluateRule(rule: AlertRule, tx: HorizonTransaction, ops: HorizonOpera
       const target = rule.function_name?.toLowerCase()
       return !!target && ops.some((op) => op.function_name?.toLowerCase() === target)
     }
+    case 'FunctionCallCount': {
+      if (!rule.function_name) return false
+      const count = ops.filter((op) => op.function_name === rule.function_name).length
+      return count >= (rule.min_count ?? 1)
+    }
     case 'AdminFunctionCalled': {
       const names = (rule.function_names ?? []).map((name) => name.toLowerCase())
       if (names.length === 0) return false
@@ -200,7 +205,7 @@ export default function RuleBuilder({
 
   function unknownFunctionNames(): string[] {
     if (!hasSpec) return []
-    if (draft.type === 'FunctionCalled') {
+    if (draft.type === 'FunctionCalled' || draft.type === 'FunctionCallCount') {
       const name = draft.function_name?.trim()
       return name && !specFunctionSet.has(name) ? [name] : []
     }
@@ -280,6 +285,9 @@ export default function RuleBuilder({
         )
       }
       if (newRule.type === 'FunctionCalled') return newRule.function_name === rule.function_name
+      if (newRule.type === 'FunctionCallCount') {
+        return newRule.function_name === rule.function_name && newRule.min_count === rule.min_count
+      }
       if (newRule.type === 'AdminFunctionCalled') {
         const newNames = (newRule.function_names ?? []).slice().sort().join(',')
         const existingNames = (rule.function_names ?? []).slice().sort().join(',')
@@ -289,6 +297,7 @@ export default function RuleBuilder({
       if (newRule.type === 'SourceAccountMatch') {
         return newRule.source_account === rule.source_account
       }
+      if (newRule.type === 'MultiSigThreshold') return newRule.min_signers === rule.min_signers
       if (newRule.type === 'TimeWindow') {
         return (
           (newRule.hours_utc ?? []).slice().sort().join(',') ===
@@ -371,6 +380,27 @@ export default function RuleBuilder({
         return false
       }
     }
+    if (draft.type === 'FunctionCallCount') {
+      if (!draft.function_name?.trim()) {
+        setError('Enter a function name')
+        return false
+      }
+      if (!isValidFunctionName(draft.function_name.trim())) {
+        setError(
+          'Function name must start with a letter or underscore, contain only alphanumeric characters and underscores'
+        )
+        return false
+      }
+      const minCount = draft.min_count
+      if (minCount === undefined || minCount === null || isNaN(minCount)) {
+        setError('Enter a valid call count')
+        return false
+      }
+      if (minCount < 1 || !Number.isInteger(minCount)) {
+        setError('Minimum call count must be at least 1')
+        return false
+      }
+    }
     if (draft.type === 'AdminFunctionCalled') {
       if (!draft.function_names?.length) {
         setError('Enter at least one function name')
@@ -384,6 +414,17 @@ export default function RuleBuilder({
       }
       if (!G_ADDRESS_REGEX.test(draft.source_account.trim())) {
         setError('Enter a valid Stellar G-address (starts with G, 56 characters)')
+        return false
+      }
+    }
+    if (draft.type === 'MultiSigThreshold') {
+      const minSigners = draft.min_signers
+      if (minSigners === undefined || minSigners === null || isNaN(minSigners)) {
+        setError('Enter a valid signer count')
+        return false
+      }
+      if (minSigners < 1 || !Number.isInteger(minSigners)) {
+        setError('Minimum signers must be at least 1')
         return false
       }
     }
@@ -595,7 +636,7 @@ export default function RuleBuilder({
     if (draft.type === 'LargeTransfer') {
       return draft.asset ? (draft.threshold ?? 0) > 0 : (draft.threshold_xlm ?? 0) > 0
     }
-    if (draft.type === 'FunctionCalled') return !!draft.function_name?.trim()
+    if (draft.type === 'FunctionCalled' || draft.type === 'FunctionCallCount') return !!draft.function_name?.trim()
     if (draft.type === 'AdminFunctionCalled') return (draft.function_names?.length ?? 0) > 0
     if (draft.type === 'LedgerSequenceRange') {
       return draft.ledger_from !== undefined && draft.ledger_to !== undefined
@@ -652,7 +693,7 @@ export default function RuleBuilder({
   const liveThresholdError =
     draft.type === 'LargeTransfer' && decimalsError && draft.asset ? decimalsError : null
   const liveFunctionNameError =
-    draft.type === 'FunctionCalled' &&
+    (draft.type === 'FunctionCalled' || draft.type === 'FunctionCallCount') &&
     draft.function_name &&
     !isValidFunctionName(draft.function_name.trim())
       ? 'Function name must start with a letter or underscore, contain only alphanumeric characters and underscores'
@@ -730,7 +771,7 @@ export default function RuleBuilder({
           </datalist>
         )}
 
-        {(draft.type === 'FunctionCalled' || draft.type === 'AdminFunctionCalled') && specLoading && (
+        {(draft.type === 'FunctionCalled' || draft.type === 'FunctionCallCount' || draft.type === 'AdminFunctionCalled') && specLoading && (
           <p className="text-xs text-zinc-500">Loading contract functions…</p>
         )}
 
@@ -779,7 +820,9 @@ export default function RuleBuilder({
           {liveNameError && <p className="text-xs text-red-400 mt-1">{liveNameError}</p>}
         </div>
 
-        {error && !showTemplateModal && <p className="text-xs text-red-400">{error}</p>}
+        {error && !showTemplateModal && error !== liveFunctionNameError && error !== liveThresholdError && error !== liveNameError && (
+          <p className="text-xs text-red-400">{error}</p>
+        )}
         {warning && <p className="text-xs text-amber-400">{warning}</p>}
         {specWarning && <p className="text-xs text-amber-400">{specWarning}</p>}
 
@@ -910,7 +953,7 @@ export default function RuleBuilder({
               >
                 <div className="flex items-center gap-2 flex-wrap">
                   {known ? (
-                    <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} />
+                    <AlertRuleBadge type={rule.type} asset={rule.asset} name={rule.name} functionName={rule.function_name} minCount={rule.min_count} />
                   ) : (
                     <span
                       className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border bg-zinc-700/40 text-zinc-300 border-zinc-600"

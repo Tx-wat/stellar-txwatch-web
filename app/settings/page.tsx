@@ -11,7 +11,8 @@ import {
   type CredentialStorageMode,
 } from '@/lib/credentialStorage'
 import { getQuotaBand } from '@/lib/storageQuota'
-import { testApiConnection, testStreamConnection } from '@/lib/api'
+import { testApiConnection } from '@/lib/api'
+import { runMaintenance, MaintenanceReport } from '@/lib/storageMaintenance'
 import { EXPLORERS, ExplorerId } from '@/lib/stellar'
 import type { MaintenanceReport } from '@/lib/storageMaintenance'
 import Toast from '@/components/Toast'
@@ -40,6 +41,8 @@ export default function SettingsPage() {
   const testAbortRef = useRef<AbortController | null>(null)
 
   const [explorer, setExplorerState] = useState<ExplorerId>('stellar-expert')
+  const [soundEnabled, setSoundEnabled] = useState(false)
+  const [pushEnabled, setPushEnabled] = useState(false)
 
   const [soundEnabled, setSoundEnabled] = useState(false)
   const [soundPreset, setSoundPreset] = useState(DEFAULT_SOUND_PRESET)
@@ -69,7 +72,17 @@ export default function SettingsPage() {
 
   const tour = useOnboardingTour()
 
+  // Retention settings (#750) — unset fields fall back to lib/constants.ts defaults.
+  const [retentionDaysInput, setRetentionDaysInput] = useState(String(ALERTS_RETENTION_DAYS))
+  const [perContractCapInput, setPerContractCapInput] = useState(String(MAX_ALERTS_PER_CONTRACT))
+  const [quotaBudgetPercentInput, setQuotaBudgetPercentInput] = useState(
+    String(Math.round(STORAGE_CRITICAL_RATIO * 100))
+  )
+  const [retentionError, setRetentionError] = useState<string | null>(null)
+
   const apiConfigured = !!process.env.NEXT_PUBLIC_API_URL
+  const hasKey = apiKey.length > 0
+  const dataSource = describeDataSource({ apiConfigured, hasKey })
 
   function refreshStorageDiagnostics() {
     setStorageDiagnostics(getStorageKeyDiagnostics())
@@ -95,6 +108,15 @@ export default function SettingsPage() {
     const ev = settings.notificationEvents
     setNotifyAlertFired(ev?.alertFired ?? !!settings.pushNotification)
     setNotifyDeliveryFailed(ev?.deliveryFailed ?? false)
+    if (settings.retention?.retentionDays) {
+      setRetentionDaysInput(String(settings.retention.retentionDays))
+    }
+    if (settings.retention?.perContractCap) {
+      setPerContractCapInput(String(settings.retention.perContractCap))
+    }
+    if (settings.retention?.quotaBudgetPercent) {
+      setQuotaBudgetPercentInput(String(settings.retention.quotaBudgetPercent))
+    }
     if (typeof window !== 'undefined' && 'Notification' in window) {
       setNotificationPermission(Notification.permission as 'granted' | 'denied' | 'default')
     } else {
@@ -111,8 +133,7 @@ export default function SettingsPage() {
   }, [])
 
   function maskKey(key: string): string {
-    if (key.length <= 8) return '•'.repeat(key.length)
-    return key.slice(0, 4) + '•'.repeat(key.length - 8) + key.slice(-4)
+    return maskCredential(key)
   }
 
   function handleSave() {
@@ -193,122 +214,27 @@ export default function SettingsPage() {
     setToast({ message: 'Explorer preference saved', type: 'success' })
   }
 
-  // ── Stream connection (#744) ──────────────────────────────────────────
+  function handleSaveRetention() {
+    const retentionDays = Number(retentionDaysInput)
+    const perContractCap = Number(perContractCapInput)
+    const quotaBudgetPercent = Number(quotaBudgetPercentInput)
 
-  function handleSaveStreamUrl() {
-    const trimmed = streamUrlInput.trim()
-    if (trimmed && !/^https?:\/\//i.test(trimmed)) {
-      setStreamUrlError('Stream URL must start with http:// or https://')
+    if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+      setRetentionError('Retention days must be a positive number.')
       return
     }
-    setStreamUrlError(null)
-    setStreamUrlState(trimmed)
-    saveSettings({ streamUrl: trimmed })
-    setStreamTestStatus('idle')
-    setStreamTestMessage(null)
-    setToast({ message: 'Stream URL saved', type: 'success' })
-  }
-
-  function handleStreamTokenStorageModeChange(mode: CredentialStorageMode) {
-    if (mode === streamTokenStorageMode) return
-    const confirmation = mode === 'session'
-      ? 'Move this stream token to session storage? It will be removed when you close this tab.'
-      : 'Move this stream token to persistent local storage? It will remain after browser restarts.'
-    if (!window.confirm(confirmation)) return
-
-    setStreamTokenStorageMode(mode)
-    setStreamTokenStorageModeState(mode)
-    setToast({
-      message: mode === 'session'
-        ? 'Stream token moved to session storage'
-        : 'Stream token moved to local storage',
-      type: 'success',
-    })
-  }
-
-  function handleSaveStreamToken() {
-    const trimmed = streamTokenInput.trim()
-    if (!trimmed) {
-      setToast({ message: 'Stream token cannot be empty', type: 'error' })
+    if (!Number.isFinite(perContractCap) || perContractCap <= 0) {
+      setRetentionError('Per-contract cap must be a positive number.')
       return
     }
-    setStreamToken(trimmed, streamTokenStorageMode)
-    setStreamTokenState(trimmed)
-    setStreamTokenEditing(false)
-    setStreamTestStatus('idle')
-    setStreamTestMessage(null)
-    setToast({ message: 'Stream token saved', type: 'success' })
-  }
-
-  function handleClearStreamToken() {
-    clearStreamToken()
-    setStreamTokenState('')
-    setStreamTokenInput('')
-    setStreamTokenRevealed(false)
-    setStreamTokenEditing(false)
-    setStreamTestStatus('idle')
-    setStreamTestMessage(null)
-    setToast({ message: 'Stream token cleared', type: 'success' })
-  }
-
-  function handleCancelStreamTokenEdit() {
-    setStreamTokenInput(streamToken)
-    setStreamTokenEditing(false)
-  }
-
-  async function handleTestStreamConnection() {
-    streamTestAbortRef.current?.abort()
-    const controller = new AbortController()
-    streamTestAbortRef.current = controller
-
-    setStreamTestStatus('testing')
-    setStreamTestMessage(null)
-
-    try {
-      const result = await testStreamConnection(streamUrl, streamToken, controller.signal)
-      setStreamTestStatus(result.ok ? 'ok' : 'error')
-      setStreamTestMessage(result.message)
-    } catch (err) {
-      setStreamTestStatus('error')
-      setStreamTestMessage(err instanceof Error ? err.message : 'Connection failed')
-    }
-  }
-
-  // ── Storage diagnostics (#745) ────────────────────────────────────────
-
-  function handleExportKey(diag: StorageKeyDiagnostic) {
-    const raw = exportStorageKeyAsJson(diag.key)
-    if (raw === null) {
-      setToast({ message: `"${diag.label}" has no data to export`, type: 'error' })
+    if (!Number.isFinite(quotaBudgetPercent) || quotaBudgetPercent <= 0 || quotaBudgetPercent > 100) {
+      setRetentionError('Quota budget must be a percentage between 1 and 100.')
       return
     }
-    const blob = new Blob([raw], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${diag.key}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
 
-  function handleConfirmClearKey() {
-    if (!clearTarget) return
-    try {
-      clearStorageKey(clearTarget.key)
-      setToast({ message: `Cleared "${clearTarget.label}"`, type: 'success' })
-    } catch (err) {
-      setToast({ message: err instanceof Error ? err.message : 'Failed to clear', type: 'error' })
-    } finally {
-      setClearTarget(null)
-      refreshStorageDiagnostics()
-    }
-  }
-
-  // ── Onboarding tour replay (#746) ─────────────────────────────────────
-
-  function handleReplayTour() {
-    tour.resetTour()
-    router.push('/dashboard')
+    setRetentionError(null)
+    saveSettings({ retention: { retentionDays, perContractCap, quotaBudgetPercent } })
+    setToast({ message: 'Retention settings saved', type: 'success' })
   }
 
   if (!mounted) return null
@@ -887,6 +813,71 @@ export default function SettingsPage() {
             </label>
             <p className="text-xs text-zinc-500">
               Browser notifications are sent only for enabled event types and only when permission is granted.
+            </p>
+          </div>
+        </div>
+
+        {/* Alert retention card (#750) */}
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-semibold text-zinc-100">Alert Retention</h2>
+            <p className="text-sm text-zinc-500 mt-1">
+              Controls how long alerts are kept and how many are kept per contract. Leave the
+              defaults in place unless you're running into storage limits.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Retention (days)</span>
+              <input
+                type="number"
+                min={1}
+                value={retentionDaysInput}
+                onChange={(e) => setRetentionDaysInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Alert retention in days"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Max alerts per contract</span>
+              <input
+                type="number"
+                min={1}
+                value={perContractCapInput}
+                onChange={(e) => setPerContractCapInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Maximum alerts per contract"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-sm font-medium text-zinc-300 mb-1.5">Quota budget (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={quotaBudgetPercentInput}
+                onChange={(e) => setQuotaBudgetPercentInput(e.target.value)}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500"
+                aria-label="Storage quota budget percentage before aggressive pruning"
+              />
+            </label>
+          </div>
+
+          {retentionError && (
+            <p className="text-sm text-red-400" role="alert">{retentionError}</p>
+          )}
+
+          <div>
+            <button
+              type="button"
+              onClick={handleSaveRetention}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
+            >
+              Save retention settings
+            </button>
+            <p className="text-xs text-zinc-500 mt-2">
+              Takes effect immediately — existing alerts are re-pruned to the new bounds.
             </p>
           </div>
         </div>

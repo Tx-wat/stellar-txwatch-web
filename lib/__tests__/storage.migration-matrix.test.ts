@@ -14,11 +14,14 @@ import {
   migrateStorage,
   migrateToV2,
   migrateToV3,
+  migrateToV4,
+  deriveAlertId,
 } from '../storage'
 import { STORAGE_KEYS } from '../storageKeys'
 
 const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
 const SETTINGS_KEY = STORAGE_KEYS.SETTINGS
+const ALERTS_KEY = STORAGE_KEYS.ALERTS
 const VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION
 
 type MigrationRow = {
@@ -75,9 +78,23 @@ const currentShapeContracts = [
   },
 ]
 
+const legacyAlertsWithoutIds = [
+  {
+    label: 'Legacy alert',
+    contract_id: 'E'.repeat(56),
+    network: 'testnet',
+    rule_triggered: 'AnyTransaction',
+    transaction_hash: 'tx-legacy-1',
+    timestamp: 4000,
+    horizon_link: 'https://horizon-testnet.stellar.org/transactions/tx-legacy-1',
+    // no id (pre-#748)
+  },
+]
+
 const MIGRATIONS: Record<number, () => void> = {
   2: migrateToV2,
   3: migrateToV3,
+  4: migrateToV4,
 }
 
 function runChain(fromVersion: number): void {
@@ -135,11 +152,12 @@ const rows: MigrationRow[] = [
     },
   },
   {
-    name: 'v3 -> current (no-op when already current)',
+    name: 'v3 -> current (applies v4 only)',
     fromVersion: 3,
     seed: () => {
       localStorage.setItem(CONTRACTS_KEY, JSON.stringify(currentShapeContracts))
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({ explorer: 'stellar-expert' }))
+      localStorage.setItem(ALERTS_KEY, JSON.stringify(legacyAlertsWithoutIds))
     },
     assert: () => {
       const raw = JSON.parse(localStorage.getItem(CONTRACTS_KEY) ?? '[]')
@@ -150,6 +168,16 @@ const rows: MigrationRow[] = [
       for (const c of raw) {
         expect(WatchedContractSchema.safeParse(c).success).toBe(true)
       }
+      // v4: legacy alerts without an id get one backfilled (#748)
+      const alerts = JSON.parse(localStorage.getItem(ALERTS_KEY) ?? '[]')
+      expect(alerts).toHaveLength(1)
+      expect(alerts[0].id).toBe(
+        deriveAlertId({
+          contract_id: legacyAlertsWithoutIds[0].contract_id,
+          transaction_hash: legacyAlertsWithoutIds[0].transaction_hash,
+          rule_triggered: legacyAlertsWithoutIds[0].rule_triggered,
+        })
+      )
     },
   },
 ]
@@ -190,11 +218,11 @@ describe('storage migration matrix (#804)', () => {
 
   it('documents the extension pattern for future migrations', () => {
     // Future migration checklist:
-    // 1. Add migrateToV4() in lib/storage.ts
+    // 1. Add migrateToV5() in lib/storage.ts
     // 2. Bump CURRENT_STORAGE_VERSION
-    // 3. Add MIGRATIONS[4] = migrateToV4 in this file
-    // 4. Add a new row with a v3-shaped legacy fixture and v4 assertions
-    expect(Object.keys(MIGRATIONS).map(Number).sort((a, b) => a - b)).toEqual([2, 3])
-    expect(CURRENT_STORAGE_VERSION).toBe(3)
+    // 3. Add MIGRATIONS[5] = migrateToV5 in this file
+    // 4. Add a new row with a v4-shaped legacy fixture and v5 assertions
+    expect(Object.keys(MIGRATIONS).map(Number).sort((a, b) => a - b)).toEqual([2, 3, 4])
+    expect(CURRENT_STORAGE_VERSION).toBe(4)
   })
 })
