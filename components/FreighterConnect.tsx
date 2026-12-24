@@ -8,6 +8,7 @@ import {
   classifyFreighterError,
   useFreighterStatus,
 } from '@/hooks/useFreighterStatus'
+import type { FreighterErrorState } from '@/types/wallet'
 
 const KNOWN_PASSPHRASES: string[] = [Networks.PUBLIC, Networks.TESTNET, Networks.FUTURENET]
 

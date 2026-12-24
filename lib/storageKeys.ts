@@ -35,6 +35,8 @@ export const STORAGE_KEYS = {
   ONBOARDING_COMPLETED: 'txwatch_onboarding_completed',
   /** localStorage — recently viewed contract ids (up to 5, newest first) */
   RECENTLY_VIEWED: 'txwatch_recently_viewed',
+  /** localStorage — cross-device sync conflict resolution policy preference */
+  SYNC_CONFLICT_POLICY: 'txwatch_sync_conflict_policy',
   /** localStorage — capped log of RPC endpoint probe outcomes per network */
   ENDPOINT_HEALTH: 'txwatch_endpoint_health',
   /** localStorage — capped webhook test outcomes per contract (secret-free) */

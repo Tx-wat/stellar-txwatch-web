@@ -6,6 +6,11 @@ import {
   restoreContractSnapshot,
 } from '../exportStorage';
 import { STORAGE_KEYS } from '../storageKeys';
+import {
+  makeSnapshotEnvelope,
+  expectSnapshotRejection,
+  expectJsonRoundTrip,
+} from './fixtures/serializationFixtures';
 
 const localStorageMock = (() => {
   let store: Record<string, string> = {};
@@ -117,13 +122,22 @@ describe('parseContractSnapshot', () => {
   });
 
   it('throws on wrong version', () => {
-    const bad = JSON.stringify({ version: 99, contracts: [] });
-    expect(() => parseContractSnapshot(bad)).toThrow('Invalid snapshot format');
+    const bad = JSON.stringify(makeSnapshotEnvelope({ version: 99, contracts: [] }));
+    expectSnapshotRejection(() => parseContractSnapshot(bad), 'Invalid snapshot format');
   });
 
   it('throws when contracts field is missing', () => {
-    const bad = JSON.stringify({ version: 1 });
-    expect(() => parseContractSnapshot(bad)).toThrow('Invalid snapshot format');
+    const bad = JSON.stringify(makeSnapshotEnvelope({ version: 1, contracts: undefined }));
+    expectSnapshotRejection(() => parseContractSnapshot(bad), 'Invalid snapshot format');
+  });
+
+  it('rejects snapshots whose contracts field is not an array', () => {
+    const bad = JSON.stringify(makeSnapshotEnvelope({ version: 1, contracts: 'nope' }));
+    expectSnapshotRejection(() => parseContractSnapshot(bad), 'Invalid snapshot format');
+  });
+
+  it('rejects snapshots with a non-object payload', () => {
+    expectSnapshotRejection(() => parseContractSnapshot('[]'), 'Invalid snapshot format');
   });
 
   it('round-trips the notes field through export and parse', () => {
@@ -131,6 +145,19 @@ describe('parseContractSnapshot', () => {
     const snap = parseContractSnapshot(exportContractsAsJson(KEY));
     expect(snap.contracts[0].notes).toBe('Owner: team-a\nRunbook: https://example.com/runbook');
     expect(snap.contracts[1].notes).toBeUndefined();
+  });
+
+  it('round-trips escaping-sensitive characters in labels and notes', () => {
+    const tricky = [
+      {
+        ...sample[0],
+        label: 'Quote " and \\ backslash, comma, tab\there',
+        notes: 'line1\nline2\r\n"quoted" \\ path',
+      },
+    ];
+    localStorage.setItem(KEY, JSON.stringify(tricky));
+    const snap = parseContractSnapshot(exportContractsAsJson(KEY));
+    expectJsonRoundTrip(snap.contracts, tricky);
   });
 });
 
@@ -143,44 +170,53 @@ describe('validateSnapshotContracts', () => {
   });
 
   it('returns errors for missing required fields', () => {
-    const badSnap = {
-      version: 1 as const,
-      exportedAt: new Date().toISOString(),
-      count: 1,
+    const badSnap = makeSnapshotEnvelope({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       contracts: [{ id: 'c1' }] as any,
-    };
+    });
     const errors = validateSnapshotContracts(badSnap);
     expect(errors.length).toBeGreaterThan(0);
     expect(errors.some(e => e.includes('label'))).toBe(true);
   });
 
   it('returns error for unknown network', () => {
-    const badSnap = {
-      version: 1 as const,
-      exportedAt: new Date().toISOString(),
-      count: 1,
+    const badSnap = makeSnapshotEnvelope({
       contracts: [{
         id: 'c1', label: 'L', contract_id: 'CAAA', network: 'badnet' as 'mainnet',
         rules: [], webhook_url: 'https://x.com',
       }],
-    };
+    });
     const errors = validateSnapshotContracts(badSnap);
     expect(errors.some(e => e.includes('network'))).toBe(true);
+  });
+
+  it('returns error when contract_id is missing', () => {
+    const badSnap = makeSnapshotEnvelope({
+      contracts: [{
+        id: 'c1', label: 'L', network: 'mainnet',
+        rules: [], webhook_url: 'https://x.com',
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      }] as any,
+    });
+    const errors = validateSnapshotContracts(badSnap);
+    expect(errors.some(e => e.includes('contract_id'))).toBe(true);
   });
 });
 
 describe('restoreContractSnapshot', () => {
   it('writes contracts to localStorage under the given key', () => {
-    const snap = {
-      version: 1 as const,
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      contracts: [sample[0]],
-    };
+    const snap = makeSnapshotEnvelope({ contracts: [sample[0]] });
     restoreContractSnapshot(snap, KEY);
     const stored = JSON.parse(localStorage.getItem(KEY) ?? '[]');
     expect(stored).toHaveLength(1);
     expect(stored[0].id).toBe('c1');
+  });
+
+  it('preserves escaped characters when restoring', () => {
+    const tricky = { ...sample[0], label: 'A "quoted" \\ label', notes: 'a\nb' };
+    const snap = makeSnapshotEnvelope({ contracts: [tricky] });
+    restoreContractSnapshot(snap, KEY);
+    const stored = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    expectJsonRoundTrip(stored, [tricky]);
   });
 });

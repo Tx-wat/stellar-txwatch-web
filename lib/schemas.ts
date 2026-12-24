@@ -3,6 +3,16 @@ import { MAX_NOTES_LENGTH } from '@/lib/constants'
 
 export const NetworkSchema = z.enum(['mainnet', 'testnet', 'futurenet'])
 
+export const ConflictPolicySchema = z.enum([
+  'last-updated-wins',
+  'per-field-merge',
+  'manual-review',
+])
+
+export type ConflictPolicy = z.infer<typeof ConflictPolicySchema>
+
+export const DEFAULT_CONFLICT_POLICY: ConflictPolicy = 'last-updated-wins'
+
 export const AlertRuleTypeSchema = z.enum([
   'AnyTransaction',
   'LargeTransfer',
