@@ -1,7 +1,7 @@
 'use client'
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { LIGHT_SCHEME_QUERY, THEME_STORAGE_KEY, isTheme, type Theme } from '@/lib/themeScript'
+import React, { createContext, useContext, useEffect, useState } from 'react'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 export type { Theme }
 
@@ -20,6 +20,8 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
+
+const STORAGE_KEY = STORAGE_KEYS.THEME
 
 export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext)

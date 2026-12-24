@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -18,12 +19,20 @@ import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
+import { readLastRegistration, writeLastRegistration } from '@/lib/lastRegistration'
+import PrefillNote from '@/components/PrefillNote'
 import { useContracts } from '@/hooks/useContracts'
 import { useFreighterConnection } from '@/hooks/useFreighterConnection'
-import RuleBuilder from '@/components/RuleBuilder'
 import FreighterConnect from '@/components/FreighterConnect'
 import Toast from '@/components/Toast'
 import Button from '@/components/ui/Button'
+import { useIsOffline } from '@/hooks/useConnectivity'
+import { getConnectivitySnapshot } from '@/lib/connectivity'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 const DRAFT_STORAGE_KEY = STORAGE_KEYS.NEW_CONTRACT_DRAFT
 
@@ -166,6 +175,7 @@ function parseCsvLine(line: string): string[] {
 type ImportSummary = CsvImportResult
 
 export default function NewContractPage() {
+  const offline = useIsOffline()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { isConnected, publicKey } = useFreighterConnection()
@@ -197,6 +207,11 @@ export default function NewContractPage() {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
   const [importing, setImporting] = useState(false)
+  // Which fields currently hold values prefilled from the last registration (#825)
+  const [prefilled, setPrefilled] = useState<{ network: boolean; webhook: boolean }>({
+    network: false,
+    webhook: false,
+  })
   const testAbortRef = useRef<AbortController | null>(null)
   const contractCheckSeqRef = useRef(0)
   const draftLoadedRef = useRef(false)
@@ -316,7 +331,7 @@ export default function NewContractPage() {
 
   async function runContractCheck(id: string, net: Network) {
     const trimmed = id.trim()
-    if (!trimmed || !isValidContractId(trimmed)) {
+    if (!trimmed || !isValidContractId(trimmed) || getConnectivitySnapshot()) {
       setContractCheck('idle')
       return
     }
@@ -364,6 +379,29 @@ export default function NewContractPage() {
     }
     draftLoadedRef.current = true
   }, [])
+
+  // Prefill network and webhook host from the last successful registration (#825).
+  // Skipped when a draft is being restored or the form opens to duplicate a contract.
+  // Only non-secret attributes are prefilled: no label, contract ID, rules or secret.
+  useEffect(() => {
+    if (duplicateId) return
+    try {
+      if (sessionStorage.getItem(DRAFT_STORAGE_KEY)) return
+    } catch {
+      return
+    }
+    const last = readLastRegistration()
+    if (!last) return
+    setNetwork(last.network)
+    if (last.webhookOrigin) setWebhookUrl(`${last.webhookOrigin}/`)
+    setPrefilled({ network: true, webhook: last.webhookOrigin !== null })
+  }, [duplicateId])
+
+  function clearPrefill(field: 'network' | 'webhook') {
+    if (field === 'network') setNetwork('testnet')
+    else setWebhookUrl('')
+    setPrefilled((prev) => ({ ...prev, [field]: false }))
+  }
 
   // Debounced draft persistence (test results are intentionally excluded)
   useEffect(() => {
@@ -480,9 +518,6 @@ export default function NewContractPage() {
   }
 
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter?.getNetwork) return
-    try {
-      const walletNetwork = await window.freighter.getNetwork()
     try {
       const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
@@ -491,7 +526,7 @@ export default function NewContractPage() {
         futurenet: 'FUTURENET',
       }
       const expectedNetwork = networkMap[selectedNetwork]
-      if (walletNetwork !== expectedNetwork) {
+      if (walletNetwork && walletNetwork !== expectedNetwork) {
         setNetworkWarning(
           `Your wallet is on ${walletNetwork}, but this contract is on ${selectedNetwork.toUpperCase()}`
         )
@@ -533,6 +568,7 @@ export default function NewContractPage() {
       updated_at: Date.now(),
     }
     await addContract(contract)
+    writeLastRegistration(network, contract.webhook_url)
     try {
       sessionStorage.setItem(STORAGE_KEYS.LAST_CREATED_CONTRACT, contract.id)
     } catch {
@@ -715,7 +751,7 @@ export default function NewContractPage() {
       </nav>
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-100">Add Contract</h1>
+          <h1 data-tour-new-contract-form className="text-2xl font-bold text-zinc-100">Add Contract</h1>
           <p className="text-sm text-zinc-500 mt-1">Register a Soroban contract to monitor</p>
         </div>
         <div>
@@ -835,6 +871,7 @@ export default function NewContractPage() {
             <p className="mt-1 text-xs text-amber-400">Not found on {network.charAt(0).toUpperCase() + network.slice(1)} — you can still save</p>
           )}
           {contractCheck === 'error' && <p className="mt-1 text-xs text-zinc-500">Could not verify (RPC unavailable)</p>}
+          {offline && <p className="mt-1 text-xs text-amber-400">Offline — on-chain check paused. You can still save locally.</p>}
           {errors.contract_id && <p className="mt-1 text-xs text-red-400">{errors.contract_id}</p>}
         </div>
 
@@ -845,7 +882,7 @@ export default function NewContractPage() {
             value={network}
             onChange={(e) => {
               const newNetwork = e.target.value as Network
-              setNetwork(newNetwork)
+              setNetwork(newNetwork); setPrefilled((prev) => ({ ...prev, network: false }))
               checkNetworkMismatch(newNetwork)
             }}
             className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500 transition-colors"
@@ -854,6 +891,7 @@ export default function NewContractPage() {
             <option value="mainnet">Mainnet</option>
             <option value="futurenet">Futurenet</option>
           </select>
+          {prefilled.network && <PrefillNote onClear={() => clearPrefill('network')} />}
           {networkWarning && (
             <p className="mt-2 text-sm text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2">
               ⚠️ {networkWarning}
@@ -869,7 +907,7 @@ export default function NewContractPage() {
               type="url"
               placeholder="https://your-server.com/webhook"
               value={webhookUrl}
-              onChange={(e) => {              setWebhookUrl(e.target.value); setErrors((prev) => ({ ...prev, webhook_url: undefined })); setTestStatus('idle'); setTestStatusCode(null) }}
+              onChange={(e) => {              setWebhookUrl(e.target.value); setPrefilled((prev) => ({ ...prev, webhook: false })); setErrors((prev) => ({ ...prev, webhook_url: undefined })); setTestStatus('idle'); setTestStatusCode(null) }}
               onBlur={() => {
                 // Check the format as soon as the field loses focus (#656)
                 const url = webhookUrl.trim()
@@ -888,6 +926,7 @@ export default function NewContractPage() {
             </Button>
           </div>
           <p className="mt-1.5 text-xs text-zinc-400">HTTP and HTTPS are supported. Example: <span className="font-mono">https://api.example.com/alerts</span></p>
+          {prefilled.webhook && <PrefillNote onClear={() => clearPrefill('webhook')} />}
           {errors.webhook_url && <p className="mt-1 text-xs text-red-400">{errors.webhook_url}</p>}
           {testStatus === 'error' && testError && <p className="mt-1 text-xs text-red-400">{testError}</p>}
           {testStatus === 'ok' && <p className="mt-1 text-xs text-emerald-400">Test payload delivered — {testStatusCode} received</p>}

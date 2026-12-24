@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { WatchedContract, Network } from '@/types'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
 
 export type ViewMode = 'flat' | 'grouped'
 export type NetworkFilter = 'all' | Network
-export type SortOption = 'newest' | 'oldest' | 'label-asc' | 'label-desc' | 'rule-count-desc' | 'last-alert'
+export type SortOption =
+  | 'newest'
+  | 'oldest'
+  | 'label-asc'
+  | 'label-desc'
+  | 'rule-count-desc'
+  | 'last-alert'
+  | 'severity-mix'
 
 export const PAGE_SIZE = 12
 
-const SORT_STORAGE_KEY = 'txwatch:contract-list-sort'
+const SORT_STORAGE_KEY = STORAGE_KEYS.CONTRACT_LIST_SORT
 const SORT_OPTIONS: SortOption[] = ['newest', 'oldest', 'label-asc', 'label-desc', 'rule-count-desc', 'last-alert']
 
 // Storage can be unavailable (private mode, blocked site data), so every access is guarded (#666).
 function readStoredSort(): SortOption | null {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     const value = window.localStorage.getItem(SORT_STORAGE_KEY)
     return SORT_OPTIONS.find((option) => option === value) ?? null
   } catch {
@@ -22,6 +31,7 @@ function readStoredSort(): SortOption | null {
 
 function writeStoredSort(sortBy: SortOption): void {
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route UI preference through storage helper
     window.localStorage.setItem(SORT_STORAGE_KEY, sortBy)
   } catch {
     // The sort still applies for this session.
@@ -36,6 +46,7 @@ export interface ContractListState {
   viewMode: ViewMode
   page: number
   selectedIds: string[]
+  lastAnchorId: string | null
 }
 
 export type ContractListAction =
@@ -47,6 +58,7 @@ export type ContractListAction =
   | { type: 'setPage'; page: number }
   | { type: 'clearFilters' }
   | { type: 'toggleSelected'; id: string }
+  | { type: 'selectRange'; orderedIds: string[]; targetId: string }
   | { type: 'setSelected'; ids: string[] }
   | { type: 'clearSelection' }
 
@@ -58,6 +70,7 @@ export function createInitialState(search = ''): ContractListState {
     viewMode: 'flat',
     page: 1,
     selectedIds: [],
+    lastAnchorId: null,
   }
 }
 
@@ -66,11 +79,15 @@ export function contractListReducer(
   action: ContractListAction
 ): ContractListState {
   switch (action.type) {
-    // A new search or network filter drops the selection so bulk actions never hit hidden rows (#658)
+    // Keep selection across filter/sort/page changes; hidden selections are preserved but only visible items are actionable.
     case 'setSearch':
-      return { ...state, search: action.search, page: 1, selectedIds: [] }
-    case 'setNetworkFilter':
-      return { ...state, networkFilter: action.networkFilter, page: 1, selectedIds: [] }
+      return { ...state, search: action.search, page: 1 }
+    case 'toggleNetworkFilter':
+      return { ...state, networkFilters: state.networkFilters.includes(action.network)
+        ? state.networkFilters.filter((n) => n !== action.network)
+        : [...state.networkFilters, action.network], page: 1 }
+    case 'setNetworkFilters':
+      return { ...state, networkFilters: Array.from(new Set(action.networks)), page: 1 }
     case 'setSortBy':
       return { ...state, sortBy: action.sortBy }
     case 'setViewMode':
@@ -79,17 +96,42 @@ export function contractListReducer(
       return { ...state, page: Math.max(1, action.page) }
     case 'clearFilters':
       return { ...state, search: '', networkFilters: [], page: 1 }
-    case 'toggleSelected':
+    case 'toggleSelected': {
+      const exists = state.selectedIds.includes(action.id)
       return {
         ...state,
-        selectedIds: state.selectedIds.includes(action.id)
+        selectedIds: exists
           ? state.selectedIds.filter((id) => id !== action.id)
           : [...state.selectedIds, action.id],
+        lastAnchorId: action.id,
       }
+    }
+    case 'selectRange': {
+      const { orderedIds, targetId } = action
+      const anchor = state.lastAnchorId && orderedIds.includes(state.lastAnchorId)
+        ? state.lastAnchorId
+        : targetId
+      const start = orderedIds.indexOf(anchor)
+      const end = orderedIds.indexOf(targetId)
+      if (start === -1 || end === -1) {
+        return {
+          ...state,
+          selectedIds: Array.from(new Set([...state.selectedIds, targetId])),
+          lastAnchorId: targetId,
+        }
+      }
+      const [from, to] = start <= end ? [start, end] : [end, start]
+      const rangeIds = orderedIds.slice(from, to + 1)
+      return {
+        ...state,
+        selectedIds: Array.from(new Set([...state.selectedIds, ...rangeIds])),
+        lastAnchorId: targetId,
+      }
+    }
     case 'setSelected':
       return { ...state, selectedIds: Array.from(new Set(action.ids)) }
     case 'clearSelection':
-      return { ...state, selectedIds: [] }
+      return { ...state, selectedIds: [], lastAnchorId: null }
     default:
       return state
   }
@@ -122,7 +164,8 @@ export function filterContracts(
 export function sortContractList(
   contracts: WatchedContract[],
   sortBy: SortOption,
-  lastAlertTimes: Record<string, number> = {}
+  lastAlertTimes: Record<string, number> = {},
+  severityMix: Record<string, SeverityMix> = {}
 ): WatchedContract[] {
   const sorted = [...contracts]
   switch (sortBy) {
@@ -142,6 +185,19 @@ export function sortContractList(
       return sorted.sort((a, b) => {
         const diff = (lastAlertTimes[b.contract_id] ?? 0) - (lastAlertTimes[a.contract_id] ?? 0)
         return diff !== 0 ? diff : b.created_at - a.created_at
+      })
+    // Most critical alerts first (count, then share of critical), then label and id for stable ties.
+    case 'severity-mix':
+      return sorted.sort((a, b) => {
+        const am = severityMix[a.contract_id] ?? { critical: 0, total: 0 }
+        const bm = severityMix[b.contract_id] ?? { critical: 0, total: 0 }
+        if (bm.critical !== am.critical) return bm.critical - am.critical
+        const aShare = am.total > 0 ? am.critical / am.total : 0
+        const bShare = bm.total > 0 ? bm.critical / bm.total : 0
+        if (bShare !== aShare) return bShare - aShare
+        const labelDiff = a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+        if (labelDiff !== 0) return labelDiff
+        return a.id.localeCompare(b.id)
       })
     case 'newest':
     default:
@@ -182,14 +238,14 @@ export function countByNetwork(contracts: WatchedContract[]): Record<NetworkFilt
   return counts
 }
 
+export const SEARCH_DEBOUNCE_MS = 200
+
 export function useContractListState(
   contracts: WatchedContract[],
   initialSearch = '',
-  lastAlertTimes: Record<string, number> = {}
+  lastAlertTimes: Record<string, number> = {},
+  severityMix: Record<string, SeverityMix> = {}
 ) {
-export const SEARCH_DEBOUNCE_MS = 200
-
-export function useContractListState(contracts: WatchedContract[], initialSearch = '') {
   const [state, dispatch] = useReducer(contractListReducer, initialSearch, createInitialState)
   const [debouncedSearch, setDebouncedSearch] = useState(state.search)
   const [isSearchPending, setIsSearchPending] = useState(false)
@@ -208,8 +264,8 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
     [contracts, state.networkFilter, debouncedSearch]
   )
   const sorted = useMemo(
-    () => sortContractList(filtered, state.sortBy, lastAlertTimes),
-    [filtered, state.sortBy, lastAlertTimes]
+    () => sortContractList(filtered, state.sortBy, lastAlertTimes, severityMix),
+    [filtered, state.sortBy, lastAlertTimes, severityMix]
   )
   const totalPages = getTotalPages(sorted.length)
   const paginated = useMemo(() => paginate(sorted, state.page), [sorted, state.page])
@@ -262,6 +318,7 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
   const setPage = useCallback((page: number) => dispatch({ type: 'setPage', page }), [])
   const clearFilters = useCallback(() => dispatch({ type: 'clearFilters' }), [])
   const toggleSelected = useCallback((id: string) => dispatch({ type: 'toggleSelected', id }), [])
+  const selectRange = useCallback((orderedIds: string[], targetId: string) => dispatch({ type: 'selectRange', orderedIds, targetId }), [])
   const clearSelection = useCallback(() => dispatch({ type: 'clearSelection' }), [])
   const toggleSelectAllVisible = useCallback(() => {
     const visibleIds = visible.map((contract) => contract.id)
@@ -290,6 +347,7 @@ export function useContractListState(contracts: WatchedContract[], initialSearch
     setPage,
     clearFilters,
     toggleSelected,
+    selectRange,
     toggleSelectAllVisible,
     clearSelection,
   }

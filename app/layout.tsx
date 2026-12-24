@@ -5,16 +5,20 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 import { StorageProvider } from '@/lib/StorageContext'
 import { ToastProvider } from '@/components/ToastProvider'
+import { StorageErrorBridge } from '@/components/StorageErrorBridge'
 import { TimezoneProvider } from '@/components/TimezoneProvider'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
 import ThemeProvider from '@/components/ThemeProvider'
 import ThemeToggle from '@/components/ThemeToggle'
-import ThemeSystemButton from '@/components/ThemeSystemButton'
-import { themeInitScript } from '@/lib/themeScript'
 
 export const metadata: Metadata = {
   title: {
@@ -39,19 +43,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-200">
-        <WebVitals />
-        <NewContractShortcut />
         <ThemeProvider>
+          <WebVitals />
+          <NewContractShortcut />
           <ToastProvider>
             <TimezoneProvider>
               <StorageProvider>
-                <header className="no-print border-b border-zinc-200 bg-white/80 dark:border-zinc-800 dark:bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
+                <header className="no-print border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
                   <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
                     <Link href="/" className="flex items-center gap-2 font-bold text-lg tracking-tight">
                       <span className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white text-xs font-black">
                         TX
                       </span>
-                      <span className="text-zinc-900 dark:text-zinc-100">TxWatch</span>
+                      <span className="text-zinc-100">TxWatch</span>
                     </Link>
 
                     <nav className="hidden sm:flex items-center gap-6 text-sm text-zinc-600 dark:text-zinc-400">
@@ -70,7 +74,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
                     <div className="flex items-center gap-3">
                       <ThemeToggle />
-                      <ThemeSystemButton />
+                      <ConnectivityIndicator />
                       <HeaderSyncStatus />
                       <WalletStatusBadge />
                       <FreighterConnect />

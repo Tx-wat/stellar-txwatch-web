@@ -48,6 +48,7 @@ Chosen option: **1. localStorage-first, with an optional core API**. It is the o
 ### Confirmation
 
 - Code review: components must use `lib/storage.ts` / hooks rather than `window.localStorage`.
+- ESLint enforces this boundary via `no-restricted-globals` / `no-restricted-properties` in `.eslintrc.json`, with allow-listed overrides only for sanctioned storage modules and tests.
 - `lib/__tests__/storage.test.ts` covers persistence, pruning and migration behaviour.
 
 ## Pros and Cons of the Options

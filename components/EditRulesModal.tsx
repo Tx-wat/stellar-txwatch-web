@@ -1,8 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { AlertRule } from '@/types'
-import RuleBuilder from '@/components/RuleBuilder'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 interface EditRulesModalProps {
   initialRules: AlertRule[]
@@ -27,6 +32,17 @@ export function validateRule(rule: AlertRule): string | null {
     case 'AdminFunctionCalled':
       if (!rule.function_names || rule.function_names.length === 0) {
         return 'At least one function name is required'
+      }
+      return null
+    case 'FunctionCallCount':
+      if (!rule.function_name || rule.function_name.trim() === '') {
+        return 'Function name is required'
+      }
+      if (rule.min_count === undefined || rule.min_count === null || isNaN(rule.min_count)) {
+        return 'Enter a valid call count'
+      }
+      if (rule.min_count < 1 || !Number.isInteger(rule.min_count)) {
+        return 'Minimum call count must be at least 1'
       }
       return null
     case 'AnyTransaction':
