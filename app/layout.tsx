@@ -31,12 +31,17 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     /*
-     * Start with class="dark" so the initial SSR paint matches the app's
-     * default dark theme.  ThemeProvider's useEffect will immediately
-     * reconcile this with the user's stored preference or OS setting on the
-     * client without a visible flash.
+     * class="dark" is only the server-rendered fallback. The inline script in
+     * <head> runs before first paint and replaces it with the stored override,
+     * else the system preference, so there is no flash of the wrong theme.
+     * suppressHydrationWarning is needed because that script changes the
+     * <html> class (and sets the colour-scheme meta) before React hydrates.
      */
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <meta name="color-scheme" content="dark" />
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-200">
         <ThemeProvider>
           <WebVitals />
