@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
 import ContractExpiryBanner from '@/components/ContractExpiryBanner'
 import {
   CONTRACT_TTL_DOCS_URL,
@@ -50,5 +50,90 @@ describe('ContractExpiryBanner', () => {
     expect(container).toBeEmptyDOMElement()
     rerender(<ContractExpiryBanner liveUntilLedgerSeq={1500} currentLedger={null} />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('ContractExpiryBanner actions (#784)', () => {
+  const CONTRACT_ID = 'CABC123CONTRACTID'
+  const NETWORK = 'testnet'
+
+  let writeText: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('links to the contract detail route', () => {
+    render(
+      <ContractExpiryBanner
+        liveUntilLedgerSeq={1500}
+        currentLedger={1000}
+        contractId={CONTRACT_ID}
+        network={NETWORK}
+      />
+    )
+    const viewLink = screen.getByRole('link', { name: /view contract/i })
+    expect(viewLink).toHaveAttribute('href', `/contracts/${CONTRACT_ID}`)
+  })
+
+  it('copies a renewal snippet with contract id, network and remaining ledgers resolved', async () => {
+    render(
+      <ContractExpiryBanner
+        liveUntilLedgerSeq={1500}
+        currentLedger={1000}
+        contractId={CONTRACT_ID}
+        network={NETWORK}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /copy renewal snippet/i }))
+
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const payload = writeText.mock.calls[0][0] as string
+
+    expect(payload).toContain(CONTRACT_ID)
+    expect(payload).toContain(NETWORK)
+    expect(payload).toContain('500')
+    expect(payload).not.toContain('{{')
+    expect(payload).not.toContain('}}')
+  })
+
+  it('copied snippet contains no secret material', () => {
+    render(
+      <ContractExpiryBanner
+        liveUntilLedgerSeq={1500}
+        currentLedger={1000}
+        contractId={CONTRACT_ID}
+        network={NETWORK}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /copy renewal snippet/i }))
+
+    const payload = writeText.mock.calls[0][0] as string
+    expect(payload).not.toMatch(/secret/i)
+    expect(payload).not.toMatch(/private\s*key/i)
+    expect(payload).not.toMatch(/seed/i)
+    expect(payload).not.toMatch(/S[A-Z2-7]{55}/)
+  })
+
+  it('renders no actions when expiry data is missing', () => {
+    const { container } = render(
+      <ContractExpiryBanner
+        liveUntilLedgerSeq={null}
+        currentLedger={1000}
+        contractId={CONTRACT_ID}
+        network={NETWORK}
+      />
+    )
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button', { name: /copy renewal snippet/i })).toBeNull()
+    expect(screen.queryByRole('link', { name: /view contract/i })).toBeNull()
   })
 })
