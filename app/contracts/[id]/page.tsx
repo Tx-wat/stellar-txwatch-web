@@ -1,50 +1,247 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
+import { useRouter } from 'next/navigation'
+import { WatchedContract, AlertPayload, AlertRule, Network, ContractTag } from '@/types'
+import {
+  getContract,
+  getContracts,
+  deleteContract,
+  getAlerts,
+  saveContract,
+  restoreContract,
+  addAlert,
+} from '@/lib/storage'
+import { isAlertSnoozed, onSnoozesChange } from '@/lib/snoozeStore'
+import {
+  truncateId,
+  explorerContractUrl,
+  explorerTxUrl,
+  isValidUrl,
+  getSorobanRpcUrl,
+  fetchContractMetadata,
+  fetchContractEvents,
+  ContractMetadata,
+  ContractEvent,
+} from '@/lib/stellar'
+import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
+import { sendTestWebhook } from '@/lib/api'
+import { saveWebhookTestOutcome } from '@/lib/storage'
+import { useEffect, useState, useMemo, type KeyboardEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { WatchedContract, AlertPayload, AlertRule } from '@/types'
-import { getContract, deleteContract, getAlerts, saveContract } from '@/lib/storage'
+import { getContract, deleteContract, deleteAlerts, getAlerts, saveContract } from '@/lib/storage'
 import { truncateId, explorerContractUrl, isValidUrl } from '@/lib/stellar'
-import { formatDate, formatRuleSummary } from '@/lib/format'
+import { formatDate, formatRuleSummary, formatRelativeTime } from '@/lib/format'
 import { useAnalytics } from '@/hooks/useAnalytics'
+import { useExplorerPreference } from '@/hooks/useExplorerPreference'
+import { useToastOptional } from '@/components/ToastProvider'
+import { useTimezoneOptional } from '@/components/TimezoneProvider'
+import { useIsOffline } from '@/hooks/useConnectivity'
+import { useContracts } from '@/hooks/useContracts'
+import SyncIndicator from '@/components/SyncIndicator'
 import NetworkBadge from '@/components/NetworkBadge'
 import AlertRuleBadge from '@/components/AlertRuleBadge'
 import CopyButton from '@/components/CopyButton'
 import Button from '@/components/ui/Button'
 import WebhookLog from '@/components/WebhookLog'
 import ContractHeader from '@/components/ContractHeader'
+import ContractExpiryBanner from '@/components/ContractExpiryBanner'
+import { fetchContractInstance, fetchLatestLedger } from '@/lib/api'
+import { estimateExpiryDate } from '@/lib/contractExpiry'
 import ContractMetadataCards from '@/components/ContractMetadataCards'
 import ActiveRulesList from '@/components/ActiveRulesList'
 import EditDetailsModal from '@/components/EditDetailsModal'
+import MetadataSection from '@/components/MetadataSection'
+import { MAX_NOTES_LENGTH } from '@/lib/constants'
+import { normalizeTags, readStoredTags, validateTags } from '@/lib/tags'
+import TagsEditor from '@/components/TagsEditor'
 import EditRulesModal from '@/components/EditRulesModal'
 import DeleteContractModal from '@/components/DeleteContractModal'
+import ClearHistoryModal from '@/components/ClearHistoryModal'
+import WebhookTestHistoryPanel from '@/components/WebhookTestHistoryPanel'
+import AlertChipBar from '@/components/AlertChipBar'
+import {
+  deriveAlertChips,
+  filterAlertsByChip,
+  parseChipKey,
+  chipKey,
+  type AlertChip,
+} from '@/lib/alertChips'
+import {
+  getWebhookTestHistory,
+  recordWebhookTestOutcome,
+  pruneWebhookTestHistory,
+  type WebhookTestOutcome,
+} from '@/lib/webhookTestHistory'
+
+const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
+  ssr: false,
+  loading: () => <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 import ContractDetailLoading from './loading'
 import ContractDetailErrorBoundary from '@/components/ContractDetailErrorBoundary'
+
+const LEDGERS_PER_DAY = 17280
+
+/** Estimate when a contract instance will be archived from its TTL ledger. */
+function estimateExpiryDate(liveUntilLedgerSeq: number, latestLedger?: number): Date {
+  const currentLedger = latestLedger ?? liveUntilLedgerSeq
+  const remainingLedgers = Math.max(0, liveUntilLedgerSeq - currentLedger)
+  return new Date(Date.now() + (remainingLedgers / LEDGERS_PER_DAY) * 24 * 60 * 60 * 1000)
+}
+
+interface InstanceTtl {
+  liveUntilLedgerSeq: number
+  latestLedger?: number
+}
+
+/** Read the instance TTL directly from Soroban RPC, tolerating test fixtures. */
+async function fetchContractInstance(
+  network: Network,
+  contractId: string
+): Promise<InstanceTtl> {
+  const res = await fetch(getSorobanRpcUrl(network), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getLedgerEntries',
+      params: {
+        keys: [
+          {
+            type: 'contractData',
+            contract: contractId,
+            key: 'instance',
+            durability: 'persistent',
+          },
+        ],
+      },
+    }),
+  })
+  if (!res.ok) throw new Error(`Soroban RPC HTTP ${res.status}`)
+
+  interface TtlPayload {
+    entries?: Array<{ liveUntilLedgerSeq?: number | string } | null>
+    latestLedger?: number | string
+    liveUntilLedgerSeq?: number | string
+  }
+  const body = await res.json() as TtlPayload & { result?: TtlPayload }
+  const result: TtlPayload = body.result ?? body
+  const entry = result.entries?.find((value) => value != null)
+  const rawSeq = entry?.liveUntilLedgerSeq ?? result.liveUntilLedgerSeq
+  if (rawSeq === undefined) throw new Error('Contract instance entry not found')
+
+  return {
+    liveUntilLedgerSeq: Number(rawSeq),
+    latestLedger:
+      result.latestLedger !== undefined ? Number(result.latestLedger) : undefined,
+  }
+}
 
 
 function ContractDetailPage({ params }: { params: { id: string } }) {
   const router = useRouter()
   const { trackEvent } = useAnalytics()
+  const toast = useToastOptional()
+  const addToast = toast?.addToast ?? (() => {})
+  const timezone = useTimezoneOptional()
+  const offline = useIsOffline()
+  const mode = timezone?.mode ?? 'local'
+  const toggleMode = timezone?.toggleMode ?? (() => {})
+  const tzFormatDate = timezone?.formatDate ?? formatDate
+  const isoString = timezone?.isoString ?? ((timestamp: number) => new Date(timestamp).toISOString())
+  const explorer = useExplorerPreference()
+  const { syncStatus, lastSyncedAt } = useContracts()
 
   const [contract, setContract] = useState<WatchedContract | null>(null)
   const [alerts, setAlerts] = useState<AlertPayload[]>([])
   const [contractNotFound, setContractNotFound] = useState(false)
 
   const [showDelete, setShowDelete] = useState(false)
+  const [showClearHistory, setShowClearHistory] = useState(false)
   const [showEditDetails, setShowEditDetails] = useState(false)
   const [showEditRules, setShowEditRules] = useState(false)
   const [editedRules, setEditedRules] = useState<AlertRule[]>([])
-  const [rulesError, setRulesError] = useState<string | null>(null)
-const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   const [searchHash, setSearchHash] = useState('')
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+
+  interface UndoToast {
+    contract: WatchedContract
+    alerts: AlertPayload[]
+  }
+  const [undoToast, setUndoToast] = useState<UndoToast | null>(null)
+
+
+  // Tab navigation (issue #629/#779): Overview / Alert Rules / Webhook History.
+  // Active tab is driven by the `?tab=` query param so deep links and
+  // back/forward navigation work. Invalid values fall back to "overview".
+  const TABS = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'rules', label: 'Alert Rules' },
+    { id: 'webhooks', label: 'Webhook History' },
+    { id: 'activity', label: 'Activity' },
+  ] as const
+  type TabId = (typeof TABS)[number]['id']
+  const TAB_IDS = TABS.map((t) => t.id) as readonly string[]
+  const isTabId = (value: string | null): value is TabId =>
+    !!value && TAB_IDS.includes(value)
+
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const activeTab: TabId = isTabId(tabParam) ? tabParam : 'overview'
+
+  function selectTab(id: TabId, mode: 'push' | 'replace' = 'push') {
+    const params = new URLSearchParams(searchParams.toString())
+    if (id === 'overview') {
+      params.delete('tab')
+    } else {
+      params.set('tab', id)
+    }
+    const qs = params.toString()
+    const href = qs ? `${pathname}?${qs}` : pathname
+    if (mode === 'replace') {
+      router.replace(href, { scroll: false })
+    } else {
+      router.push(href, { scroll: false })
+    }
+  }
+
+  function handleTabKeyDown(e: KeyboardEvent, index: number) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    let nextIndex = index
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % TABS.length
+    if (e.key === 'ArrowLeft') nextIndex = (index - 1 + TABS.length) % TABS.length
+    if (e.key === 'Home') nextIndex = 0
+    if (e.key === 'End') nextIndex = TABS.length - 1
+    selectTab(TABS[nextIndex].id)
+    const nextTabEl = document.getElementById(`contract-tab-${TABS[nextIndex].id}`)
+    nextTabEl?.focus()
+  }
    
   // Metadata editing state
   const [showEditMetadata, setShowEditMetadata] = useState(false)
   const [editedLabel, setEditedLabel] = useState('')
   const [editedWebhookUrl, setEditedWebhookUrl] = useState('')
+  const [editedFallbackWebhookUrl, setEditedFallbackWebhookUrl] = useState('')
   const [editedWebhookSecret, setEditedWebhookSecret] = useState('')
+  const [editedSecretMode, setEditedSecretMode] = useState<WebhookSecretMode>('plaintext')
+  const [secretRotated, setSecretRotated] = useState(false)
+  const [editedNotes, setEditedNotes] = useState('')
+  const [editedTags, setEditedTags] = useState<ContractTag[]>([])
+  const [tagsAttempted, setTagsAttempted] = useState(false)
   const [showWebhookSecret, setShowWebhookSecret] = useState(false)
+  const [secretVisible, setSecretVisible] = useState(false)
   const [metadataError, setMetadataError] = useState<string | null>(null)
+
+  // Inline webhook URL edit state (Issue #618)
+  const [editingWebhook, setEditingWebhook] = useState(false)
+  const [inlineWebhookUrl, setInlineWebhookUrl] = useState('')
+  const [inlineWebhookError, setInlineWebhookError] = useState<string | null>(null)
+  const [webhookSaving, setWebhookSaving] = useState(false)
   const [relativeCreatedAt, setRelativeCreatedAt] = useState<string>('')
 
   useEffect(() => {
@@ -59,9 +256,17 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   // Explorer preference
   const [explorer, setExplorer] = useState<ExplorerId>('stellar-expert')
 
+  useEffect(() => {
+    setExplorer(getSettings().explorer as ExplorerId)
+    return onSettingsChange(() => {
+      setExplorer(getSettings().explorer as ExplorerId)
+    })
+  }, [])
+
   // Contract instance TTL state
   const [liveUntilLedgerSeq, setLiveUntilLedgerSeq] = useState<number | null>(null)
   const [expiryDate, setExpiryDate] = useState<Date | null>(null)
+  const [currentLedger, setCurrentLedger] = useState<number | null>(null)
   const [ttlLoading, setTtlLoading] = useState(false)
   const [ttlError, setTtlError] = useState<string | null>(null)
 
@@ -87,34 +292,70 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
   const [testLatency, setTestLatency] = useState<number | null>(null)
   const testAbortRef = useRef<AbortController | null>(null)
+  const [testHistory, setTestHistory] = useState<WebhookTestOutcome[]>([])
 
   useEffect(() => {
+    // Maintenance pass: cap stored test history and drop history for deleted contracts (#824)
+    pruneWebhookTestHistory(getContracts().map((stored) => stored.contract_id))
     const c = getContract(params.id)
-    if (!c) { setContractNotFound(true); return }
+    if (!c) {
+      setContractNotFound(true)
+      return
+    }
     setContract(c)
     setAlerts(getAlerts(params.id))
-  }, [params.id])
+    setChangeLog(getChangeLog())
+    recordView(params.id)
+  }, [params.id, recordView])
+
+  // Configuration edits and alerts merged into one newest-first timeline (#832).
+  const [changeLog, setChangeLog] = useState<ContractChange[]>([])
+  const timeline = useMemo(
+    () => buildTimeline(alerts, changeLog, params.id),
+    [alerts, changeLog, params.id]
+  )
+
+  function logChange(kind: ContractChangeKind, summary: string) {
+    recordContractChange(params.id, kind, summary)
+    setChangeLog(getChangeLog())
+  }
+
+  const [snoozeTick, setSnoozeTick] = useState(0)
+  useEffect(() => {
+    return onSnoozesChange(() => setSnoozeTick((v) => v + 1))
+  }, [])
+  useEffect(() => {
+    const t = window.setInterval(() => setSnoozeTick((v) => v + 1), 15000)
+    return () => window.clearInterval(t)
+  }, [])
 
   const filteredAlerts = useMemo(() => {
-    if (!searchHash) return alerts
+    void snoozeTick
+    const now = Date.now()
+    const visible = alerts.filter((a) => !isAlertSnoozed(a, now))
+    if (!searchHash) return visible
     const searchLower = searchHash.toLowerCase()
-    return alerts.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
-  }, [alerts, searchHash])
+    return visible.filter(a => a.transaction_hash.toLowerCase().includes(searchLower))
+  }, [alerts, searchHash, snoozeTick])
 
   useEffect(() => {
     if (!contract) return
     let cancelled = false
     setTtlLoading(true)
     setTtlError(null)
-    fetchContractInstance(contract.network, contract.contract_id)
-      .then((instance) => {
+    // The latest ledger is best-effort: without it we still show the TTL but no banner.
+    Promise.all([
+      fetchContractInstance(contract.contract_id, contract.network),
+      fetchLatestLedger(contract.network).catch(() => null),
+    ])
+      .then(([instance, latest]) => {
         if (cancelled) return
-        if (!instance) {
-          setTtlError('Unable to load instance TTL')
-          return
-        }
         setLiveUntilLedgerSeq(instance.liveUntilLedgerSeq)
-        setExpiryDate(estimateExpiryDate(instance.liveUntilLedgerSeq))
+        setCurrentLedger(latest)
+        setExpiryDate(
+          latest === null ? null : estimateExpiryDate(instance.liveUntilLedgerSeq, latest)
+        )
+        setExpiryDate(estimateExpiryDate(instance.liveUntilLedgerSeq, instance.latestLedger))
       })
       .catch(() => {
         if (!cancelled) setTtlError('Unable to load instance TTL')
@@ -199,6 +440,16 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contract?.label])
 
+  useEffect(() => {
+    if (!contract) return
+    setTestHistory(getWebhookTestHistory(contract.contract_id))
+  }, [contract])
+
+  function saveTestOutcome(outcome: WebhookTestOutcome) {
+    if (!contract) return
+    setTestHistory(recordWebhookTestOutcome(contract.contract_id, outcome))
+  }
+
   async function handleTestWebhook() {
     if (!contract) return
     testAbortRef.current?.abort()
@@ -210,7 +461,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
     setTestLatency(null)
     const start = performance.now()
     try {
-      const { status, ok } = await sendTestWebhook(
+      const { status, ok, bodyPreview } = await sendTestWebhook(
         contract.webhook_url,
         contract.contract_id,
         contract.network,
@@ -219,6 +470,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
       const elapsed = Math.round(performance.now() - start)
       setTestLatency(elapsed)
       setTestStatusCode(status)
+      saveTestOutcome({ at: Date.now(), ok, status, latencyMs: elapsed, bodyPreview })
       if (ok) {
         setTestStatus('ok')
         addToast('Test webhook delivered successfully', 'success')
@@ -233,8 +485,23 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
       setTestLatency(elapsed)
       setTestStatus('error')
       setTestError(err instanceof Error ? err.message : 'Request failed')
+      saveTestOutcome({
+        at: Date.now(),
+        ok: false,
+        status: null,
+        latencyMs: elapsed,
+        bodyPreview: '',
+        error: err instanceof Error ? err.message : 'Request failed',
+      })
       addToast(`Test webhook failed: ${err instanceof Error ? err.message : 'Request failed'}`, 'error')
     }
+  }
+
+  // Alerts are keyed by the on-chain contract ID, not the route ID (#661)
+  function handleClearHistory() {
+    deleteAlerts(contract!.contract_id)
+    setAlerts(getAlerts(contract!.contract_id))
+    setShowClearHistory(false)
   }
 
   function handleDelete() {
@@ -246,38 +513,86 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
     router.push('/contracts')
   }
 
-  function handleSaveDetails(updated: WatchedContract) {
+  function handleUndoDelete() {
+    if (!undoToast) return
+    restoreContract(undoToast.contract)
+    undoToast.alerts.forEach((alert) => addAlert(alert))
+    setUndoToast(null)
+    addToast('Contract restored', 'success')
+  }
+
+  function handleToggleEnabled() {
+    if (!contract) return
+    const updated = { ...contract, enabled: contract.enabled === false, updated_at: Date.now() }
     saveContract(updated)
-    setShowEditRules(false)
-    trackEvent('rule_edit_saved', { contractId: params.id, ruleCount: editedRules.length })
+    setContract(updated)
+    addToast(updated.enabled ? 'Alerts resumed' : 'Alerts paused', 'success')
   }
 
-  function hasUnsavedChanges(): boolean {
-    return JSON.stringify(editedRules) !== JSON.stringify(contract?.rules ?? [])
-  }
-
-  function handleCancelEdit() {
-    if (hasUnsavedChanges()) {
-      setShowUnsavedWarning(true)
-    } else {
-      setShowEditRules(false)
+  function handleDuplicate() {
+    if (!contract) return
+    const now = Date.now()
+    const copy: WatchedContract = {
+      ...contract,
+      id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      label: `${contract.label} (copy)`,
+      created_at: now,
+      updated_at: now,
     }
+    saveContract(copy)
+    addToast('Contract duplicated', 'success')
+    router.push('/contracts')
   }
 
-  function confirmDiscard() {
-    setShowUnsavedWarning(false)
+  function openEditRules() {
+    setEditedRules(contract?.rules ?? [])
+    setShowEditRules(true)
+    trackEvent('rule_edit_opened', { contractId: params.id, ruleCount: contract?.rules.length })
+  }
+
+  function handleSaveRules(rules: AlertRule[]) {
+    if (!contract) return
+    const updated = { ...contract, rules, updated_at: Date.now() }
+    saveContract(updated)
+    setContract(updated)
+    setEditedRules(rules)
+    logChange('rules', `Alert rules updated (${rules.length} rule${rules.length === 1 ? '' : 's'})`)
     setShowEditRules(false)
+    trackEvent('rule_edit_saved', { contractId: params.id, ruleCount: rules.length })
+    addToast('Alert rules saved', 'success')
   }
 
   // Metadata editing functions
-  function openEditMetadata() {
-    setEditedLabel(contract!.label)
+  function handleInlineWebhookSave() {
+    const trimmed = inlineWebhookUrl.trim()
+    if (trimmed && !isValidUrl(trimmed)) {
+      setInlineWebhookError('Enter a valid HTTPS URL')
+      return
+    }
+    setWebhookSaving(true)
+    setInlineWebhookError(null)
+    const updated = { ...contract!, webhook_url: trimmed }
+    saveContract(updated)
+    setContract(updated)
+    logChange('webhook', 'Webhook URL changed')
+    setEditingWebhook(false)
+    setWebhookSaving(false)
+    trackEvent('webhook_url_updated', { contractId: contract!.id })
+  }
+
+  function openEditMetadata() {    setEditedLabel(contract!.label)
     setEditedWebhookUrl(contract!.webhook_url)
+    setEditedFallbackWebhookUrl(contract!.fallback_webhook_url ?? '')
     setEditedWebhookSecret(contract!.webhook_secret || '')
+    setEditedSecretMode(detectSecretMode(contract!.webhook_secret))
+    setSecretRotated(false)
+    setEditedNotes(contract!.notes ?? '')
+    setEditedTags(readStoredTags(contract!.tags))
+    setTagsAttempted(false)
     setShowWebhookSecret(false)
     setMetadataError(null)
     setShowEditMetadata(true)
-    trackEvent('metadata_edit_opened', { contractId: params.id })
+    trackEvent('rule_edit_opened', { contractId: params.id })
   }
 
   function saveMetadata() {
@@ -306,25 +621,65 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
       return
     }
 
-    if (editedNotes.length > 1000) {
-      setMetadataError('Notes must be 1000 characters or less')
+    const secretError = validateWebhookSecret(editedWebhookSecret, editedSecretMode)
+    if (secretError) {
+      setMetadataError(secretError)
       return
     }
 
+    if (editedNotes.trim().length > MAX_NOTES_LENGTH) {
+      setMetadataError(`Notes must be ${MAX_NOTES_LENGTH} characters or less`)
+      return
+    }
+
+    setTagsAttempted(true)
+    if (validateTags(editedTags).length > 0) {
+      setMetadataError('Fix the highlighted tags before saving')
+      return
+    }
+    const normalizedTags = normalizeTags(editedTags)
+
     // Save changes
-    const updated = { 
-      ...contract!, 
+    const updated: WatchedContract = {
+      ...contract!,
       label: trimmedLabel,
       webhook_url: trimmedWebhookUrl,
+      fallback_webhook_url: trimmedFallbackUrl || undefined,
       webhook_secret: editedWebhookSecret.trim() || undefined,
+      notes: editedNotes.trim() || undefined,
+      tags: normalizedTags.length > 0 ? normalizedTags : undefined,
+      updated_at: Date.now(),
     }
     saveContract(updated)
+    setContract(updated)
+    const changedFields: string[] = []
+    if (trimmedLabel !== contract!.label) changedFields.push('label')
+    if (trimmedWebhookUrl !== contract!.webhook_url || trimmedFallbackUrl !== (contract!.fallback_webhook_url ?? '')) {
+      changedFields.push('webhook URLs')
+    }
+    if ((updated.webhook_secret ?? '') !== (contract!.webhook_secret ?? '')) changedFields.push('webhook secret')
+    if ((updated.notes ?? '') !== (contract!.notes ?? '')) changedFields.push('notes')
+    if (JSON.stringify(normalizedTags) !== JSON.stringify(contract!.tags ?? [])) changedFields.push('tags')
+    if (changedFields.length > 0) {
+      const kind: ContractChangeKind = changedFields.includes('webhook secret') || changedFields.includes('webhook URLs')
+        ? 'webhook'
+        : 'metadata'
+      logChange(kind, `Updated ${changedFields.join(', ')}`)
+    }
     setShowEditMetadata(false)
-    trackEvent('metadata_edit_saved', { contractId: params.id })
+    addToast('Contract details saved', 'success')
+    trackEvent('rule_edit_saved', { contractId: params.id })
   }
 
   function hasMetadataChanges(): boolean {
-    return editedLabel !== contract?.label || editedWebhookUrl !== contract?.webhook_url || editedWebhookSecret !== (contract?.webhook_secret || '')
+    return (
+      editedLabel !== contract?.label ||
+      editedWebhookUrl !== contract?.webhook_url ||
+      editedFallbackWebhookUrl !== (contract?.fallback_webhook_url ?? '') ||
+      editedWebhookSecret !== (contract?.webhook_secret || '') ||
+      editedNotes !== (contract?.notes ?? '') ||
+      JSON.stringify(editedTags) !== JSON.stringify(contract?.tags ?? [])
+    )
   }
 
   function handleCancelMetadataEdit() {
@@ -338,41 +693,27 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
   }
 
   if (contractNotFound) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center space-y-4 max-w-sm">
-          <div className="flex justify-center">
-            <svg className="w-16 h-16 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-          </div>
-          <h2 className="text-xl font-semibold text-zinc-100">Contract Not Found</h2>
-          <p className="text-sm text-zinc-400">
-            The contract you&apos;re looking for doesn&apos;t exist or has been deleted.
-          </p>
-          <button
-            onClick={() => router.push('/contracts')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition-colors"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-            </svg>
-            Back to Contracts
-          </button>
-        </div>
-      </div>
-    )
+    notFound()
   }
 
   if (!contract) return <ContractDetailLoading />
 
   const isPaused = contract.enabled === false
 
+  function handleToggleEnabled() {
+    if (!contract) return
+    const updated: WatchedContract = { ...contract, enabled: contract.enabled === false, updated_at: Date.now() }
+    saveContract(updated)
+    setContract(updated)
+  }
+
   const isMainnet = contract.network === 'mainnet'
   const canDelete = !isMainnet || deleteConfirmText === contract.label
 
   return (
     <div className="space-y-8 max-w-4xl">
+      <ContractExpiryBanner liveUntilLedgerSeq={liveUntilLedgerSeq} currentLedger={currentLedger} />
+
       {/* Undo Delete Toast */}
       {undoToast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 shadow-lg">
@@ -400,8 +741,26 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-3 flex-wrap">
+            <button
+              onClick={() => router.push('/contracts')}
+              className="inline-flex items-center gap-1 text-sm text-zinc-400 hover:text-zinc-100 transition-colors"
+              aria-label="Back to contracts"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+              </svg>
+              Back
+            </button>
             <h1 className="text-2xl font-bold text-zinc-100">{contract.label}</h1>
             <NetworkBadge network={contract.network} />
+            <div className="flex items-center gap-1.5">
+              <SyncIndicator status={syncStatus} />
+              {lastSyncedAt && (
+                <span className="text-xs text-zinc-500" title={formatDate(lastSyncedAt)}>
+                  · polled {formatRelativeTime(lastSyncedAt)}
+                </span>
+              )}
+            </div>
             {isPaused && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-900/30 border border-amber-700 text-xs font-medium text-amber-400">
                 Paused
@@ -420,7 +779,10 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
             <CopyButton text={contract.contract_id} />
           </div>
         </div>
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+        <div className="no-print flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+          <Button onClick={() => window.print()} variant="secondary" size="sm">
+            Print / Export PDF
+          </Button>
           <Button onClick={handleToggleEnabled} variant="secondary" size="sm">
             {isPaused ? 'Resume' : 'Pause'}
           </Button>
@@ -444,6 +806,14 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
             Edit Rules
           </Button>
           <Button
+            onClick={() => setShowClearHistory(true)}
+            variant="secondary"
+            size="sm"
+            className="flex-1 sm:flex-none"
+          >
+            Clear History
+          </Button>
+          <Button
             onClick={() => setShowDelete(true)}
             variant="danger"
             size="sm"
@@ -454,49 +824,152 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
         </div>
       </div>
 
+      {/* Tab navigation (#629) */}
+      <div role="tablist" aria-label="Contract detail sections" className="flex gap-1 border-b border-zinc-800">
+        {TABS.map((tab, index) => (
+          <button
+            key={tab.id}
+            id={`contract-tab-${tab.id}`}
+            role="tab"
+            type="button"
+            aria-selected={activeTab === tab.id}
+            aria-controls={`contract-tabpanel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            onClick={() => selectTab(tab.id)}
+            onKeyDown={(e) => handleTabKeyDown(e, index)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors -mb-px ${
+              activeTab === tab.id
+                ? 'border-indigo-500 text-zinc-100'
+                : 'border-transparent text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Overview tab */}
+      <div
+        id="contract-tabpanel-overview"
+        role="tabpanel"
+        aria-labelledby="contract-tab-overview"
+        hidden={activeTab !== 'overview'}
+        className="space-y-8"
+      >
+      <WebhookTestHistoryPanel outcomes={testHistory} />
+
       {/* Metadata */}
       <div className="grid sm:grid-cols-3 gap-4">
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-          <div className="flex items-center justify-between mb-1">
-            <p className="text-xs text-zinc-500">Webhook URL</p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleTestWebhook}
-                disabled={testStatus === 'sending'}
-                className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Send a test payload to this webhook endpoint"
-                data-tour-test-webhook
-              >
-                {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
-              </button>
-              <CopyButton text={contract.webhook_url} />
+          {/* Webhook URL — inline edit */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs text-zinc-500 uppercase tracking-wider">Webhook URL</span>
+              <div className="flex items-center gap-2">
+                {!editingWebhook && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleTestWebhook}
+                      disabled={testStatus === 'sending' || offline}
+                      className="px-2 py-0.5 rounded-md border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      title={offline ? 'Unavailable while offline' : 'Send a test payload to this webhook endpoint'}
+                      data-tour-test-webhook
+                    >
+                      {testStatus === 'sending' ? 'Sending…' : testStatus === 'ok' ? `${testStatusCode} OK` : testStatus === 'error' ? `${testStatusCode ?? 'ERR'} Failed` : 'Send test'}
+                    </button>
+                    {offline && <span className="text-xs text-zinc-500">Offline — test unavailable</span>}
+                    <button
+                      type="button"
+                      onClick={() => { setEditingWebhook(true); setInlineWebhookUrl(contract.webhook_url); setInlineWebhookError(null) }}
+                      className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+                    >
+                      Edit
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+            {editingWebhook ? (
+              <div className="space-y-2">
+                <input
+                  type="url"
+                  value={inlineWebhookUrl}
+                  onChange={(e) => setInlineWebhookUrl(e.target.value)}
+                  placeholder="https://your-server.com/webhook"
+                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
+                />
+                {inlineWebhookError && (
+                  <p className="text-xs text-red-400">{inlineWebhookError}</p>
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleInlineWebhookSave}
+                    disabled={webhookSaving}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-medium text-white transition-colors"
+                  >
+                    {webhookSaving ? 'Saving…' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setEditingWebhook(false); setInlineWebhookError(null) }}
+                    className="px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                {contract.webhook_url ? (
+                  <>
+                    <CopyButton text={contract.webhook_url} />
+                    <a
+                      href={contract.webhook_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-indigo-400 hover:text-indigo-300 font-mono truncate max-w-xs"
+                    >
+                      {contract.webhook_url}
+                    </a>
+                  </>
+                ) : (
+                  <span className="text-sm text-zinc-500">Not configured</span>
+                )}
+              </div>
+            )}
+            {testStatus === 'error' && testError && !editingWebhook && (
+              <p className="mt-1 text-xs text-red-400">{testError}</p>
+            )}
+            {testStatus === 'ok' && !editingWebhook && (
+              <p className="mt-1 text-xs text-emerald-400">
+                Test payload delivered — {testStatusCode} received{testLatency !== null ? ` · ${testLatency}ms` : ''}
+              </p>
+            )}
           </div>
-          <a
-            href={contract.webhook_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-indigo-400 hover:text-indigo-300 transition-colors break-all"
-          >
-            {contract.webhook_url}
-          </a>
-          {testStatus === 'error' && testError && (
-            <p className="mt-1 text-xs text-red-400">{testError}</p>
-          )}
-          {testStatus === 'ok' && (
-            <p className="mt-1 text-xs text-emerald-400">
-              Test payload delivered — {testStatusCode} received{testLatency !== null ? ` · ${testLatency}ms` : ''}
-            </p>
-          )}
         </div>
         {contract.webhook_secret && (
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <div className="flex items-center justify-between mb-1">
               <p className="text-xs text-zinc-500">Webhook Secret</p>
-              <CopyButton text={contract.webhook_secret} />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSecretVisible((v) => !v)}
+                  className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                  aria-label={secretVisible ? 'Hide webhook secret' : 'Show webhook secret'}
+                >
+                  {secretVisible ? 'Hide' : 'Show'}
+                </button>
+                <CopyButton text={contract.webhook_secret} />
+              </div>
             </div>
-            <p className="text-sm text-zinc-300 font-mono">••••••••{contract.webhook_secret.slice(-4)}</p>
+            <p className="text-sm text-zinc-300 font-mono break-all">
+              {secretVisible || isEnvReference(contract.webhook_secret)
+                ? contract.webhook_secret
+                : `••••••••${contract.webhook_secret.slice(-4)}`}
+            </p>
           </div>
         )}
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
@@ -544,6 +1017,13 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
             )}
           </div>
         )}
+        {contract.notes && (
+          <div className="sm:col-span-3">
+            <MetadataSection label="Notes">
+              <p className="whitespace-pre-wrap break-words">{contract.notes}</p>
+            </MetadataSection>
+          </div>
+        )}
         {!chainMetadataError && (
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <p className="text-xs text-zinc-500 mb-1">Last Modified Ledger</p>
@@ -575,7 +1055,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
               <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
                 <div>
                   <p className="text-xs text-zinc-500">Live Until Ledger</p>
-                  <p className="text-sm font-mono text-zinc-300">{liveUntilLedgerSeq.toLocaleString()}</p>
+                  <p className="text-sm font-mono text-zinc-300">{liveUntilLedgerSeq}</p>
                 </div>
                 <div>
                   <p className="text-xs text-zinc-500">Estimated Expiry</p>
@@ -600,7 +1080,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
                       : 'bg-amber-900/20 border border-amber-800 rounded-lg p-3'
                   }
                 >
-                  <p className={expirySeverity === 'red' ? 'text-xs text-red-400' : 'text-xs text-amber-400'}>
+                  <p className={expirySeverity === 'red' ? 'text-xs text-red-400 red' : 'text-xs text-amber-400 amber'}>
                     {expirySeverity === 'red'
                       ? 'This contract instance expires in under 7 days. Extend its TTL to avoid archival.'
                       : 'This contract instance expires in under 30 days. Consider extending its TTL.'}
@@ -626,27 +1106,76 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
         <span className="text-zinc-600">·</span>
         <span>Hover any timestamp to see full ISO-8601</span>
       </div>
+      </div>
+      {/* end Overview tab */}
 
+      {/* Activity tab (#832): alerts and configuration changes, newest first */}
+      <div
+        id="contract-tabpanel-activity"
+        role="tabpanel"
+        aria-labelledby="contract-tab-activity"
+        hidden={activeTab !== 'activity'}
+        className="space-y-4"
+      >
+        <h2 className="text-lg font-semibold text-zinc-100">Activity</h2>
+        {timeline.length === 0 ? (
+          <p className="text-sm text-zinc-500">No alerts or configuration changes yet.</p>
+        ) : (
+          <ol className="space-y-2" aria-label="Contract activity timeline">
+            {timeline.map((entry) => (
+              <li key={entry.key}>
+                <button
+                  type="button"
+                  onClick={() => selectTab(entry.tab)}
+                  className="w-full text-left flex items-start gap-3 px-4 py-3 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-zinc-600 transition-colors"
+                >
+                  <span
+                    className={`mt-0.5 shrink-0 text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                      entry.type === 'alert' ? 'bg-rose-500/10 text-rose-300' : 'bg-indigo-500/10 text-indigo-300'
+                    }`}
+                  >
+                    {entry.type === 'alert' ? 'Alert' : 'Change'}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm text-zinc-200 break-words">
+                      {entry.type === 'alert'
+                        ? `${entry.alert.rule_name ?? entry.alert.rule_triggered}${entry.alert.function_name ? ` · ${entry.alert.function_name}` : ''}`
+                        : entry.change.summary}
+                    </span>
+                    <span className="block text-xs text-zinc-500 mt-0.5">
+                      {formatDate(entry.timestamp)}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      {/* end Activity tab */}
+
+      {/* Alert Rules tab */}
+      <div
+        id="contract-tabpanel-rules"
+        role="tabpanel"
+        aria-labelledby="contract-tab-rules"
+        hidden={activeTab !== 'rules'}
+        className="space-y-8"
+      >
       {/* Active Rules */}
       <div>
-        <h2 className="text-lg font-semibold text-zinc-100 mb-3">Active Rules</h2>
-        {contract.rules.length === 0 ? (
-          <p className="text-sm text-zinc-500">No rules configured.</p>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {contract.rules.map((rule, i) => (
-              <div key={i} className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2">
-                <AlertRuleBadge type={rule.type} />
-                {rule.name && (
-                  <span className="text-xs font-medium text-zinc-200">{rule.name}</span>
-                )}
-                {formatRuleSummary(rule) && (
-                  <span className="text-xs font-mono text-zinc-400">{formatRuleSummary(rule)}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="flex items-center justify-end gap-2 mb-3">
+          {contract.rules.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowCopyRules(true)}
+              className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+            >
+              Copy rules
+            </button>
+          )}
+        </div>
+        <ActiveRulesList rules={contract.rules} contractId={contract.contract_id} />
       </div>
 
       {/* Activity Heatmap */}
@@ -656,7 +1185,17 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
           <AlertHeatmap alerts={alerts} contractId={contract.contract_id} />
         </div>
       </div>
+      </div>
+      {/* end Alert Rules tab */}
 
+      {/* Webhook History tab */}
+      <div
+        id="contract-tabpanel-webhooks"
+        role="tabpanel"
+        aria-labelledby="contract-tab-webhooks"
+        hidden={activeTab !== 'webhooks'}
+        className="space-y-8"
+      >
       {/* Alert History */}
       <div>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
@@ -684,6 +1223,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
           </div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6">
+          <AlertChipBar chips={alertChips} active={activeAlertChip} onSelect={selectAlertChip} />
           <WebhookLog alerts={filteredAlerts} network={contract.network} />
         </div>
       </div>
@@ -758,6 +1298,8 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
           )}
         </div>
       </div>
+      </div>
+      {/* end Webhook History tab */}
 
       {/* Edit Metadata Modal */}
       {showEditMetadata && (
@@ -812,26 +1354,119 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
                 <label htmlFor="edit-webhook-secret" className="block text-sm font-medium text-zinc-300 mb-2">
                   Webhook Secret (Optional)
                 </label>
+                <div className="flex gap-1 mb-2" role="group" aria-label="Secret storage mode">
+                  {(['plaintext', 'env'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={editedSecretMode === mode}
+                      onClick={() => {
+                        setEditedSecretMode(mode)
+                        setMetadataError(null)
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                        editedSecretMode === mode
+                          ? 'border-indigo-500 bg-indigo-500/10 text-indigo-300'
+                          : 'border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {mode === 'plaintext' ? 'Plaintext' : 'Environment variable'}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex gap-2">
                   <input
                     id="edit-webhook-secret"
-                    type={showWebhookSecret ? 'text' : 'password'}
+                    type={showWebhookSecret || editedSecretMode === 'env' ? 'text' : 'password'}
                     value={editedWebhookSecret}
                     onChange={(e) => setEditedWebhookSecret(e.target.value)}
-                    placeholder="Your HMAC secret key"
+                    placeholder={editedSecretMode === 'env' ? '${TXWATCH_WEBHOOK_SECRET}' : 'Your HMAC secret key'}
+                    aria-describedby="edit-webhook-secret-help"
                     className="flex-1 px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowWebhookSecret(!showWebhookSecret)}
-                    className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors whitespace-nowrap"
-                  >
-                    {showWebhookSecret ? 'Hide' : 'Show'}
-                  </button>
+                  {editedSecretMode === 'plaintext' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWebhookSecret(!showWebhookSecret)}
+                      className="px-3 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm text-zinc-300 hover:text-zinc-100 transition-colors whitespace-nowrap"
+                    >
+                      {showWebhookSecret ? 'Hide' : 'Show'}
+                    </button>
+                  )}
+                  {editedSecretMode === 'plaintext' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const array = new Uint8Array(32)
+                        crypto.getRandomValues(array)
+                        const newSecret = Array.from(array).map(b => b.toString(16).padStart(2, '0')).join('')
+                        setEditedWebhookSecret(newSecret)
+                        setShowWebhookSecret(true)
+                        setSecretRotated(true)
+                      }}
+                      className="px-3 py-2 rounded-lg border border-amber-700 hover:border-amber-500 text-sm text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+                      title="Generate a new random secret — save to apply"
+                    >
+                      Rotate
+                    </button>
+                  )}
                 </div>
-                <p className="text-xs text-zinc-500 mt-1">
-                  Used to sign payloads with HMAC-SHA256. Receivers can verify the X-TxWatch-Signature header.
+                {editedSecretMode === 'plaintext' && showWebhookSecret && editedWebhookSecret && (
+                  <div className="flex items-center gap-2 mt-2">
+                    <span className="text-xs font-mono text-zinc-400 break-all">{editedWebhookSecret}</span>
+                    <CopyButton text={editedWebhookSecret} />
+                  </div>
+                )}
+                <p id="edit-webhook-secret-help" className="text-xs text-zinc-500 mt-1">
+                  {editedSecretMode === 'env'
+                    ? 'Enter a reference like ${VAR_NAME}. Core resolves it from the environment when signing payloads.'
+                    : 'Used to sign payloads with HMAC-SHA256. Receivers can verify the X-TxWatch-Signature header.'}
                 </p>
+                <p className="text-xs text-amber-500 mt-1">
+                  Rotating the secret will invalidate existing signatures — update your receiver before saving.
+                </p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  {editedSecretMode === 'env' ? EXPORT_SECRET_WARNING_ENV : EXPORT_SECRET_WARNING_PLAINTEXT}
+                </p>
+                {secretRotated && (
+                  <p className="text-xs text-indigo-300 mt-1">
+                    After saving, send a test webhook to confirm your receiver accepts the new secret.
+                  </p>
+                )}
+              </div>
+
+              {/* Notes field */}
+              <div>
+                <div className="flex justify-between items-center mb-2">
+                  <label htmlFor="edit-notes" className="block text-sm font-medium text-zinc-300">
+                    Notes (Optional)
+                  </label>
+                  <span className="text-xs text-zinc-500">
+                    {editedNotes.length}/{MAX_NOTES_LENGTH}
+                  </span>
+                </div>
+                <textarea
+                  id="edit-notes"
+                  value={editedNotes}
+                  onChange={(e) => setEditedNotes(e.target.value)}
+                  placeholder="What does this contract do? Anything worth remembering."
+                  maxLength={MAX_NOTES_LENGTH}
+                  rows={4}
+                  className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-y"
+                />
+                <p className="text-xs text-zinc-500 mt-1">
+                  Free-text notes shown on this page. Up to {MAX_NOTES_LENGTH} characters.
+                </p>
+              </div>
+
+              {/* Tags field */}
+              <div>
+                <p className="block text-sm font-medium text-zinc-300 mb-2">Tags (Optional)</p>
+                <TagsEditor
+                  tags={editedTags}
+                  onChange={(next) => { setEditedTags(next); setMetadataError(null) }}
+                  errors={tagsAttempted ? validateTags(editedTags) : []}
+                />
               </div>
             </div>
 
@@ -917,7 +1552,7 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
 
       {showEditRules && (
         <EditRulesModal
-          initialRules={contract.rules}
+          initialRules={editedRules}
           onSave={handleSaveRules}
           onClose={() => setShowEditRules(false)}
           onRuleEvent={(rules, action) =>
@@ -929,12 +1564,29 @@ const [showUnsavedWarning, setShowUnsavedWarning] = useState(false)
         />
       )}
 
+      {showCopyRules && (
+        <CopyRulesModal
+          sourceContractId={contract.id}
+          rules={contract.rules}
+          onClose={() => setShowCopyRules(false)}
+        />
+      )}
+
       {showDelete && (
         <DeleteContractModal
           contractLabel={contract.label}
           alertCount={alerts.length}
           onConfirm={handleDelete}
           onClose={() => setShowDelete(false)}
+        />
+      )}
+
+      {showClearHistory && (
+        <ClearHistoryModal
+          contractLabel={contract.label}
+          alertCount={getAlerts(contract.contract_id).length}
+          onConfirm={handleClearHistory}
+          onClose={() => setShowClearHistory(false)}
         />
       )}
     </div>

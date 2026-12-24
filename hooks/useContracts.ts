@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import { WatchedContract } from '@/types'
 import { getContracts, saveContract, deleteContract } from '@/lib/storage'
 import { checkContractExists } from '@/lib/stellar'
@@ -29,30 +29,31 @@ export type ExistenceResult = boolean | 'unknown'
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error'
 
+export interface SyncState {
+  status: SyncStatus
+  /** Unix ms timestamp of the most recent successful sync. Null until first success. */
+  lastSyncedAt: number | null
+}
+
 export async function checkContractsExistence(
   contracts: WatchedContract[]
 ): Promise<Map<string, ExistenceResult>> {
   const results = new Map<string, ExistenceResult>()
-
   const targets = contracts.filter((c) => isTestnetNetwork(c.network))
 
   for (let i = 0; i < targets.length; i += BATCH_SIZE) {
     const batch = targets.slice(i, i + BATCH_SIZE)
-
     await Promise.all(
       batch.map(async (contract) => {
         try {
-          const exists = await checkContractExists(contract.contract_id, contract.network)
-          results.set(contract.contract_id, exists)
+          const result = await checkContractExists(contract.contract_id, contract.network)
+          results.set(contract.contract_id, result.exists)
         } catch {
           results.set(contract.contract_id, 'unknown')
         }
       })
     )
-
-    if (i + BATCH_SIZE < targets.length) {
-      await delay(BATCH_DELAY_MS)
-    }
+    if (i + BATCH_SIZE < targets.length) await delay(BATCH_DELAY_MS)
   }
 
   return results
@@ -60,54 +61,62 @@ export async function checkContractsExistence(
 
 const UNDO_WINDOW_MS = 8000
 
+const EMPTY_CONTRACTS: WatchedContract[] = []
+
+function subscribeToContracts(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  return onContractsChange(callback)
+}
+
+function getServerContractsSnapshot(): WatchedContract[] {
+  return EMPTY_CONTRACTS
+}
+
+/**
+ * Reads directly from lib/storage.ts (not useStorageAdapter) so this hook
+ * keeps working when rendered outside a StorageProvider, e.g. in tests.
+ */
 export function useContracts() {
-  const adapter = useStorageAdapter()
-  const [contracts, setContracts] = useState<WatchedContract[]>([])
+  const contracts = useSyncExternalStore(
+    subscribeToContracts,
+    getContractsSnapshot,
+    getServerContractsSnapshot
+  )
   const [missingIds, setMissingIds] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null)
 
-  const refresh = useCallback(async () => {
-    setContracts(await adapter.getContracts())
-    setLoading(false)
-  }, [adapter])
-
-  /**
-   * When the API is configured, fetch the authoritative list from the server
-   * and reconcile it into localStorage (server is source of truth).
-   */
   const syncFromApi = useCallback(async () => {
     if (!isApiConfigured()) return
     setSyncStatus('syncing')
     try {
       const remote = await fetchContractsFromApi()
-      // Write each remote contract into localStorage
-      for (const c of remote) {
-        saveContract(c)
-      }
-      setContracts(getContracts())
+      for (const contract of remote) saveContract(contract)
       setSyncStatus('synced')
+      setLastSyncedAt(Date.now())
     } catch {
       setSyncStatus('error')
+      setLastSyncedAt(Date.now())
     }
-  }, [])
+  }, [refresh])
 
   useEffect(() => {
     refresh()
-    return adapter.subscribe((change) => {
-      if (change === 'contracts') refresh()
-    })
-  }, [adapter, refresh])
+  }, [refresh])
+
+  // Other tabs write to localStorage directly; the storage event only fires
+  // in tabs that did not perform the write, so this picks up cross-tab edits.
+  // (Already handled by the mount effect above; kept as a single listener.)
 
   async function add(contract: WatchedContract): Promise<void> {
     saveContract(contract)
-    await refresh()
-    // Mirror to API
     if (isApiConfigured()) {
       setSyncStatus('syncing')
       try {
         await saveContractToApi(contract)
         setSyncStatus('synced')
+        setLastSyncedAt(Date.now())
       } catch {
         setSyncStatus('error')
       }
@@ -116,28 +125,29 @@ export function useContracts() {
 
   async function remove(id: string): Promise<void> {
     deleteContract(id)
-    await refresh()
-    // Mirror to API
     if (isApiConfigured()) {
       setSyncStatus('syncing')
       try {
         await deleteContractFromApi(id)
         setSyncStatus('synced')
+        setLastSyncedAt(Date.now())
       } catch {
         setSyncStatus('error')
       }
     }
   }
 
-  async function update(contract: WatchedContract): Promise<void> {
+  function update(contract: WatchedContract) {
     saveContract(contract)
-    await refresh()
   }
 
   function removeMissing() {
     missingIds.forEach((id) => deleteContract(id))
     setMissingIds([])
-    refresh()
+  }
+
+  function refresh() {
+    setLoading(false)
   }
 
   return {
@@ -145,6 +155,7 @@ export function useContracts() {
     missingIds,
     loading,
     syncStatus,
+    lastSyncedAt,
     add,
     remove,
     update,
@@ -153,3 +164,5 @@ export function useContracts() {
     syncFromApi,
   }
 }
+
+export { UNDO_WINDOW_MS }

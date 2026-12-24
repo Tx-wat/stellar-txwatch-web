@@ -1,17 +1,22 @@
 import { z } from 'zod'
-import { WatchedContract, AlertPayload, Network } from '@/types'
+import { WatchedContract, AlertPayload, Network, AppSettings } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { AlertRuleSchema, AlertPayloadSchema, WatchedContractSchema } from '@/lib/schemas'
+import { emitStorageError, emitStorageWriteError, safeParseStorage } from '@/lib/storageLogger'
 import {
   STORAGE_QUOTA_BYTES,
   MAX_ALERTS_PER_CONTRACT,
   ALERTS_RETENTION_DAYS,
-} from './constants'
+  MAX_NOTES_LENGTH,
+  STORAGE_CRITICAL_RATIO,
+} from '@/lib/constants'
 
 const CONTRACTS_KEY = STORAGE_KEYS.CONTRACTS
 const ALERTS_KEY = STORAGE_KEYS.ALERTS
 const SETTINGS_KEY = STORAGE_KEYS.SETTINGS
+const RULE_TEMPLATES_KEY = STORAGE_KEYS.RULE_TEMPLATES
 const STORAGE_VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION
-const CURRENT_STORAGE_VERSION = 2
+export const CURRENT_STORAGE_VERSION = 4
 
 /**
  * Same-tab pub/sub registry. The browser `storage` event only fires in *other*
@@ -20,7 +25,34 @@ const CURRENT_STORAGE_VERSION = 2
  */
 const changeListeners = new Map<string, Set<() => void>>()
 
-function notify(key: string): void {
+/**
+ * Snapshot cache backing useSyncExternalStore-based hooks (#747).
+ *
+ * useSyncExternalStore requires getSnapshot() to return a referentially
+ * stable value between calls unless the underlying data actually changed —
+ * otherwise React re-renders in a loop. notify()/invalidateSnapshot() clear
+ * the cached entry for a key so the next getSnapshot() call recomputes once.
+ */
+const snapshotCache = new Map<string, unknown>()
+
+export function getSnapshot<T>(key: string, loader: () => T): T {
+  if (!snapshotCache.has(key)) {
+    snapshotCache.set(key, loader())
+  }
+  return snapshotCache.get(key) as T
+}
+
+export function invalidateSnapshot(key: string): void {
+  snapshotCache.delete(key)
+}
+
+/**
+ * Exported so storageMaintenance.ts can signal a change after a maintenance
+ * pass mutates storage directly (bypassing save()), keeping
+ * useSyncExternalStore-backed hooks (#747) in sync with background pruning.
+ */
+export function notify(key: string): void {
+  invalidateSnapshot(key)
   const listeners = changeListeners.get(key)
   if (!listeners) return
   for (const listener of Array.from(listeners)) {
@@ -52,6 +84,9 @@ function subscribe(key: string, callback: () => void): () => void {
 function onStorageKeyChange(key: string, callback: () => void): () => void {
   const handler = (e: StorageEvent) => {
     if (e.key === key) {
+      // A cross-tab write already landed in localStorage; the current tab's
+      // snapshot cache doesn't know that yet, so drop it before notifying.
+      invalidateSnapshot(key)
       callback()
     }
   }
@@ -63,9 +98,14 @@ function onStorageKeyChange(key: string, callback: () => void): () => void {
   }
 }
 
-function getStorage(): Storage | undefined {
+export function getStorage(): Storage | undefined {
   if (typeof window !== 'undefined') return window.localStorage
   return (globalThis as unknown as { localStorage?: Storage }).localStorage
+}
+
+function getSessionStorage(): Storage | undefined {
+  if (typeof window !== 'undefined') return window.sessionStorage
+  return (globalThis as unknown as { sessionStorage?: Storage }).sessionStorage
 }
 
 function load<S extends z.ZodTypeAny>(key: string, schema: S): z.infer<S>[] {
@@ -116,58 +156,115 @@ function getStorageSize(): number {
   return size
 }
 
+/**
+ * Returns the current localStorage usage and quota in bytes.
+ * `usedBytes` counts all keys/values as UTF-16 code units (2 bytes each),
+ * matching how browsers account for storage. `quotaBytes` is the app's
+ * configured quota from constants.
+ */
+export function getStorageUsage(): { usedBytes: number; quotaBytes: number } {
+  return { usedBytes: getStorageSize() * 2, quotaBytes: STORAGE_QUOTA_BYTES }
+}
+
+/**
+ * Effective retention bounds: user settings (#750) when present and valid,
+ * falling back to the compile-time constants in lib/constants.ts.
+ */
+export function getEffectiveRetention(): {
+  retentionDays: number
+  perContractCap: number
+  quotaCriticalRatio: number
+} {
+  const retention = getSettings().retention
+  const retentionDays =
+    typeof retention?.retentionDays === 'number' && retention.retentionDays > 0
+      ? retention.retentionDays
+      : ALERTS_RETENTION_DAYS
+  const perContractCap =
+    typeof retention?.perContractCap === 'number' && retention.perContractCap > 0
+      ? retention.perContractCap
+      : MAX_ALERTS_PER_CONTRACT
+  const quotaCriticalRatio =
+    typeof retention?.quotaBudgetPercent === 'number' &&
+    retention.quotaBudgetPercent > 0 &&
+    retention.quotaBudgetPercent <= 100
+      ? retention.quotaBudgetPercent / 100
+      : STORAGE_CRITICAL_RATIO
+  return { retentionDays, perContractCap, quotaCriticalRatio }
+}
+
 function pruneOldAlerts(): void {
   const storage = getStorage()
   if (!storage) return
-  const cutoff = Date.now() - ALERTS_RETENTION_DAYS * 24 * 60 * 60 * 1000
+  const { retentionDays } = getEffectiveRetention()
+  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000
   const alerts = load(ALERTS_KEY, AlertPayloadSchema)
   const pruned = alerts.filter((a) => a.timestamp >= cutoff)
   if (pruned.length < alerts.length) {
-    storage.setItem(ALERTS_KEY, JSON.stringify(pruned))
+    if (writeRaw(ALERTS_KEY, pruned, 'pruneOldAlerts')) {
+      notify(ALERTS_KEY)
+    }
   }
 }
 
-function trimAlertsToCutoff(cutoff: number): void {
+/** Raw, uncounted localStorage write shared by save() and the prune helpers above. */
+function writeRaw<T>(key: string, data: T[], action: string, retry?: () => void): boolean {
   const storage = getStorage()
-  if (!storage) return
-  const alerts = load(ALERTS_KEY, AlertPayloadSchema)
-  const trimmed = alerts.filter((a) => a.timestamp >= cutoff)
-  if (trimmed.length < alerts.length) {
-    storage.setItem(ALERTS_KEY, JSON.stringify(trimmed))
+  if (!storage) return false
+  try {
+    storage.setItem(key, JSON.stringify(data))
+    return true
+  } catch (error) {
+    emitStorageWriteError({ key, action, error, timestamp: new Date().toISOString(), retry })
+    return false
   }
 }
 
-function save<T>(key: string, data: T[]): void {
+/**
+ * Persists `data` under `key`, reporting (rather than throwing) on quota or
+ * serialization failures (#749) so callers can leave the UI reflecting the
+ * last-known-good state instead of a half-applied write. Returns whether the
+ * write succeeded; callers should only notify()/invalidate on a true result.
+ * The emitted failure event's retry() replays this exact save (including the
+ * notify()), so a toast "Retry" action completes the whole intended mutation.
+ */
+function save<T>(key: string, data: T[], action: string): boolean {
   const storage = getStorage()
-  if (!storage) return
+  if (!storage) return false
 
   if (key !== ALERTS_KEY) {
     pruneOldAlerts()
   }
 
+  const retry = () => {
+    if (save(key, data, action)) notify(key)
+  }
+
   if (key === ALERTS_KEY) {
     const size = getStorageSize()
-    if (size > STORAGE_QUOTA_BYTES * 0.9) {
-      // Emergency quota trim: keep only MAX_ALERTS_PER_CONTRACT newest per contract
+    const { perContractCap, quotaCriticalRatio } = getEffectiveRetention()
+    if (size > STORAGE_QUOTA_BYTES * quotaCriticalRatio) {
+      // Emergency quota trim: keep only perContractCap newest per contract
       const alerts = data as AlertPayload[]
       const sorted = [...alerts].sort((a, b) => b.timestamp - a.timestamp)
       const counts: Record<string, number> = {}
       data = sorted.filter((a) => {
         counts[a.contract_id] = (counts[a.contract_id] ?? 0) + 1
-        return counts[a.contract_id] <= MAX_ALERTS_PER_CONTRACT
+        return counts[a.contract_id] <= perContractCap
       }) as unknown as T[]
     }
-    storage.setItem(key, JSON.stringify(data))
-    return
+    return writeRaw(key, data, action, retry)
   }
 
-  storage.setItem(key, JSON.stringify(data))
+  if (!writeRaw(key, data, action, retry)) return false
 
+  const { quotaCriticalRatio } = getEffectiveRetention()
   const size = getStorageSize()
-  if (size > STORAGE_QUOTA_BYTES * 0.9) {
+  if (size > STORAGE_QUOTA_BYTES * quotaCriticalRatio) {
     // Prune old alerts if still over quota
     pruneOldAlerts()
   }
+  return true
 }
 
 function getStorageVersion(): number {
@@ -195,26 +292,33 @@ export function migrateStorage(
   setStorageVersion(targetVersion)
 }
 
+export const DEFAULT_SETTINGS: AppSettings = {
+  explorer: 'stellar-expert',
+  soundNotification: false,
+  pushNotification: false,
+  apiKeyStorageMode: 'local',
+  streamTokenStorageMode: 'local',
+}
+
 /**
  * Migration to v2:
  * - Normalizes LargeTransfer rules that only have `threshold_xlm` into the
  *   token-denominated shape (`asset` + `threshold`), while keeping
  *   `threshold_xlm` for backwards compatibility.
  * - Ensures settings exist with the default explorer preference.
+ *
+ * Guards against repeated execution by checking the stored version first.
+ * Calling this function when the storage version is already >= 2 is a no-op.
  */
 export function migrateToV2() {
   const storage = getStorage()
   if (!storage) return
 
-  const contracts = load<WatchedContract>(CONTRACTS_KEY)
+  const contracts = load(CONTRACTS_KEY, WatchedContractSchema)
   let changed = false
   const migrated = contracts.map((contract) => {
-    const rules = (contract as { rules?: unknown }).rules
-    if (!Array.isArray(rules)) return contract
-
     let rulesChanged = false
-    const nextRules = rules.map((rule) => {
-      if (!rule || typeof rule !== 'object') return rule
+    const nextRules = contract.rules.map((rule) => {
       const r = rule as Record<string, unknown>
       if (r.type !== 'LargeTransfer') return rule
 
@@ -226,18 +330,17 @@ export function migrateToV2() {
 
       rulesChanged = true
       return {
-        ...r,
+        ...rule,
         // Keep threshold_xlm for backwards compatibility.
-        threshold_xlm: hasThresholdXlm ? r.threshold_xlm : undefined,
         // Default to native XLM when no asset was specified.
-        asset: hasAsset ? r.asset : 'native',
-        threshold: hasThreshold ? r.threshold : r.threshold_xlm,
+        asset: hasAsset ? (r.asset as string) : 'native',
+        threshold: hasThreshold ? (r.threshold as number) : (r.threshold_xlm as number),
       }
     })
 
     if (!rulesChanged) return contract
     changed = true
-    return { ...contract, rules: nextRules } as WatchedContract
+    return { ...contract, rules: nextRules }
   })
 
   if (changed) {
@@ -247,6 +350,8 @@ export function migrateToV2() {
   if (storage.getItem(SETTINGS_KEY) === null) {
     storage.setItem(SETTINGS_KEY, JSON.stringify(DEFAULT_SETTINGS))
   }
+
+  setStorageVersion(2)
 }
 
 export function getSettings(): AppSettings {
@@ -266,7 +371,21 @@ export function saveSettings(settings: Partial<AppSettings>): AppSettings {
   const storage = getStorage()
   const merged = { ...getSettings(), ...settings }
   if (storage) {
-    storage.setItem(SETTINGS_KEY, JSON.stringify(merged))
+    try {
+      storage.setItem(SETTINGS_KEY, JSON.stringify(merged))
+      // Same-tab listeners (StorageContext's onSettingsChange re-prune, #750)
+      // only fired via the cross-tab `storage` event before this notify() —
+      // a real pre-existing gap, fixed here as a direct prerequisite.
+      notify(SETTINGS_KEY)
+    } catch (error) {
+      emitStorageWriteError({
+        key: SETTINGS_KEY,
+        action: 'saveSettings',
+        error,
+        timestamp: new Date().toISOString(),
+        retry: () => saveSettings(settings),
+      })
+    }
   }
   return merged
 }
@@ -275,20 +394,159 @@ export function onSettingsChange(callback: () => void): () => void {
   return onStorageKeyChange(SETTINGS_KEY, callback)
 }
 
+// ── Rule Templates ────────────────────────────────────────────────────────────
+
+const RuleTemplateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  rules: z.array(AlertRuleSchema),
+  created_at: z.number(),
+})
+
+export function getRuleTemplates(): RuleTemplate[] {
+  return load(RULE_TEMPLATES_KEY, RuleTemplateSchema)
+}
+
+export function saveRuleTemplate(template: RuleTemplate): void {
+  const templates = getRuleTemplates()
+  const existing = templates.findIndex((t) => t.id === template.id)
+  const updated = existing >= 0
+    ? templates.map((t) => (t.id === template.id ? template : t))
+    : [...templates, template]
+  if (save(RULE_TEMPLATES_KEY, updated, 'saveRuleTemplate')) {
+    notify(RULE_TEMPLATES_KEY)
+  }
+}
+
+export function deleteRuleTemplate(id: string): void {
+  const templates = getRuleTemplates()
+  if (save(RULE_TEMPLATES_KEY, templates.filter((t) => t.id !== id), 'deleteRuleTemplate')) {
+    notify(RULE_TEMPLATES_KEY)
+  }
+}
+
+export function onRuleTemplatesChange(callback: () => void): () => void {
+  return onStorageKeyChange(RULE_TEMPLATES_KEY, callback)
+}
+
 export function getContracts(): WatchedContract[] {
   return load(CONTRACTS_KEY, WatchedContractSchema)
 }
 
+/**
+ * Reference-stable contracts array for useSyncExternalStore (#747). Returns
+ * the same array instance across calls until notify(CONTRACTS_KEY) fires.
+ */
+export function getContractsSnapshot(): WatchedContract[] {
+  return getSnapshot(CONTRACTS_KEY, getContracts)
+}
+
 export function migrateContractsEnabled() {
-  const contracts = load<WatchedContract>(CONTRACTS_KEY)
+  const contracts = load(CONTRACTS_KEY, WatchedContractSchema)
   let changed = false
   const migrated = contracts.map((contract) => {
-    if (typeof contract.enabled === 'boolean') return contract
+    if (typeof (contract as { enabled?: boolean }).enabled === 'boolean') return contract
     changed = true
     return { ...contract, enabled: true }
   })
   if (changed) {
-    save(CONTRACTS_KEY, migrated)
+    save(CONTRACTS_KEY, migrated, 'migrateContractsEnabled')
+    invalidateSnapshot(CONTRACTS_KEY)
+  }
+}
+
+/**
+ * Normalises free-text contract notes: trims surrounding whitespace, treats an
+ * empty value as "no notes" and caps the length at MAX_NOTES_LENGTH.
+ */
+export function normalizeNotes(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  return trimmed.slice(0, MAX_NOTES_LENGTH)
+}
+
+/**
+ * Migration to v3:
+ * - Normalises contract `notes`: trims whitespace, drops blank values and
+ *   truncates anything over MAX_NOTES_LENGTH so previously stored contracts
+ *   stay readable under the new schema.
+ */
+export function migrateToV3() {
+  const storage = getStorage()
+  if (!storage) return
+
+  // Read the raw entries instead of going through WatchedContractSchema: a
+  // legacy note longer than MAX_NOTES_LENGTH would fail validation and the
+  // whole contract would be dropped instead of having its notes truncated.
+  const raw = storage.getItem(CONTRACTS_KEY)
+  if (!raw) return
+
+  let entries: unknown
+  try {
+    entries = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!Array.isArray(entries)) return
+
+  let changed = false
+  const migrated = entries.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry
+    const current = (entry as { notes?: unknown }).notes
+    const notes = normalizeNotes(current)
+    if (notes === current) return entry
+    changed = true
+    return { ...entry, notes }
+  })
+
+  if (changed) {
+    storage.setItem(CONTRACTS_KEY, JSON.stringify(migrated))
+    invalidateSnapshot(CONTRACTS_KEY)
+  }
+}
+
+/**
+ * Migration to v4 (#748):
+ * - Backfills a stable `id` (derived from the core idempotency key shape
+ *   {contract_id}:{transaction_hash}:{rule_type}) onto every stored alert
+ *   that predates addAlert() assigning one, so dedupe/upsert/React-key logic
+ *   can rely on every alert having an id.
+ *
+ * Reads the raw array directly (not through AlertPayloadSchema) so an entry
+ * that would otherwise fail validation for an unrelated reason isn't dropped
+ * by this migration specifically.
+ */
+export function migrateToV4() {
+  const storage = getStorage()
+  if (!storage) return
+
+  const raw = storage.getItem(ALERTS_KEY)
+  if (!raw) return
+
+  let entries: unknown
+  try {
+    entries = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!Array.isArray(entries)) return
+
+  let changed = false
+  const migrated = entries.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry
+    const e = entry as Record<string, unknown>
+    if (typeof e.id === 'string' && e.id.length > 0) return entry
+    const contract_id = typeof e.contract_id === 'string' ? e.contract_id : ''
+    const transaction_hash = typeof e.transaction_hash === 'string' ? e.transaction_hash : ''
+    const rule_triggered = typeof e.rule_triggered === 'string' ? e.rule_triggered : ''
+    changed = true
+    return { ...entry, id: deriveAlertId({ contract_id, transaction_hash, rule_triggered }) }
+  })
+
+  if (changed) {
+    storage.setItem(ALERTS_KEY, JSON.stringify(migrated))
+    invalidateSnapshot(ALERTS_KEY)
   }
 }
 
@@ -312,30 +570,95 @@ export function getContractByIdAndNetwork(
 
 export function saveContract(contract: WatchedContract): void {
   const contracts = getContracts().filter((c) => c.id !== contract.id)
-  const updated: WatchedContract = { ...contract, updated_at: Date.now() }
-  save(CONTRACTS_KEY, [...contracts, updated])
-  notify(CONTRACTS_KEY)
-}
-
-export function deleteContract(id: string): void {
-  const contract = getContract(id)
-  save(CONTRACTS_KEY, getContracts().filter((c) => c.id !== id))
-  notify(CONTRACTS_KEY)
-  if (contract) {
-    deleteAlerts(contract.contract_id)
+  const withExtras = contract as WatchedContract & { notes?: string; enabled?: boolean }
+  const updated: WatchedContract & { notes?: string; enabled?: boolean } = {
+    ...contract,
+    updated_at: Date.now(),
+    // Contracts are enabled unless the caller explicitly disables them.
+    enabled: withExtras.enabled ?? true,
+  }
+  if (typeof withExtras.notes === 'string') {
+    updated.notes = withExtras.notes.slice(0, MAX_NOTES_LENGTH)
+  }
+  if (save(CONTRACTS_KEY, [...contracts, updated], 'saveContract')) {
+    notify(CONTRACTS_KEY)
   }
 }
 
-export function deleteAlerts(contractId: string): void {
-  const alerts = load<AlertPayload>(ALERTS_KEY)
-  save(ALERTS_KEY, alerts.filter((a) => a.contract_id !== contractId))
-  notify(ALERTS_KEY)
+export type WebhookTestStatus = 'ok' | 'failed'
+
+/**
+ * Persist the outcome of a user-triggered webhook test on the contract
+ * metadata. Performs a single load-modify-save so the status, timestamp and
+ * `updated_at` are written atomically, then notifies contract listeners once.
+ * Returns the updated contract, or `undefined` when the contract is unknown.
+ */
+export function saveWebhookTestOutcome(
+  contractId: string,
+  status: WebhookTestStatus,
+  at: number = Date.now()
+): WatchedContract | undefined {
+  const contracts = getContracts()
+  const index = contracts.findIndex((c) => c.id === contractId)
+  if (index < 0) return undefined
+
+  const updated: WatchedContract = {
+    ...contracts[index],
+    lastWebhookTestStatus: status,
+    lastWebhookTestAt: at,
+    updated_at: Date.now(),
+  }
+  const next = contracts.map((c, i) => (i === index ? updated : c))
+  save(CONTRACTS_KEY, next)
+  notify(CONTRACTS_KEY)
+  return updated
 }
 
+/** Re-insert a previously removed contract without changing its snapshot. */
+export function restoreContract(contract: WatchedContract): void {
+  const contracts = getContracts().filter((c) => c.id !== contract.id)
+  if (save(CONTRACTS_KEY, [...contracts, contract], 'restoreContract')) {
+    notify(CONTRACTS_KEY)
+  }
+}
+
+export function deleteContract(id: string): void {
+  // Removes the contract's alerts too. DeleteContractModal shows the count first (#652).
+  const contract = getContract(id)
+  if (save(CONTRACTS_KEY, getContracts().filter((c) => c.id !== id), 'deleteContract')) {
+    notify(CONTRACTS_KEY)
+    if (contract) {
+      deleteAlerts(contract.contract_id)
+    }
+  }
+}
+
+/**
+ * Delete every selected contract (and its alerts) in one operation.
+ * Returns the number of contracts that were removed.
+ */
+export function deleteContracts(ids: string[]): number {
+  const uniqueIds = Array.from(new Set(ids))
+  for (const id of uniqueIds) {
+    deleteContract(id)
+  }
+  return uniqueIds.length
+}
+
+export function deleteAlerts(contractId: string): void {
+  const alerts = load(ALERTS_KEY, AlertPayloadSchema)
+  if (save(ALERTS_KEY, alerts.filter((a) => a.contract_id !== contractId), 'deleteAlerts')) {
+    notify(ALERTS_KEY)
+  }
+}
+
+export const deleteAlertsByContractId = deleteAlerts
+
 export function deleteAlert(alertId: string): void {
-  const alerts = load<AlertPayload & { id?: string }>(ALERTS_KEY)
-  save(ALERTS_KEY, alerts.filter((a) => a.id !== alertId))
-  notify(ALERTS_KEY)
+  const alerts = load(ALERTS_KEY, AlertPayloadSchema)
+  if (save(ALERTS_KEY, alerts.filter((a) => a.id !== alertId), 'deleteAlert')) {
+    notify(ALERTS_KEY)
+  }
 }
 
 /** Most recent alert timestamp per contract_id, computed in a single pass. */
@@ -369,12 +692,23 @@ export function getAllAlerts(): AlertPayload[] {
   return load(ALERTS_KEY, AlertPayloadSchema)
 }
 
-export function getAlerts(contractId: string): AlertPayload[] {
-  return load(ALERTS_KEY, AlertPayloadSchema).filter(
-    (a) => a.contract_id === contractId
-  )
+/**
+ * Reference-stable alerts array for useSyncExternalStore (#747). Returns the
+ * same array instance across calls until notify(ALERTS_KEY) fires; per-contract
+ * and other derived views should be computed from this with useMemo rather
+ * than caching another entry per contractId here.
+ */
+export function getAllAlertsSnapshot(): AlertPayload[] {
+  return getSnapshot(ALERTS_KEY, getAllAlerts)
 }
-are 
+
+export function getAlerts(): AlertPayload[]
+export function getAlerts(contractId: string): AlertPayload[]
+export function getAlerts(contractId?: string): AlertPayload[] {
+  const alerts = load(ALERTS_KEY, AlertPayloadSchema)
+  if (contractId === undefined) return alerts
+  return alerts.filter((a) => a.contract_id === contractId)
+}
 function deterministicSuffix(contractId: string, sequence: number): string {
   let h = sequence * 2654435761
   for (let i = 0; i < contractId.length; i++) {
@@ -383,12 +717,32 @@ function deterministicSuffix(contractId: string, sequence: number): string {
   return (h >>> 0).toString(16).padStart(8, '0').repeat(2)
 }
 
-function deterministicSuffix(contractId: string, sequence: number): string {
-  let h = sequence * 2654435761
-  for (let i = 0; i < contractId.length; i++) {
-    h = Math.imul(h ^ contractId.charCodeAt(i), 2246822519)
+/**
+ * FNV-1a 32-bit hash. Deterministic and fast; collisions are acceptable here
+ * since (contract_id, transaction_hash, rule_type) is already a core-guaranteed
+ * unique tuple — the hash only shortens it into a compact, stable id.
+ */
+function fnv1a(input: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
   }
-  return (h >>> 0).toString(16).padStart(8, '0').repeat(2)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * Derives a stable alert id from core's webhook idempotency key shape
+ * ({contract_id}:{transaction_hash}:{rule_type}) (#748). Used both at ingest
+ * and to backfill legacy alerts that predate stored ids, so the same logical
+ * alert always resolves to the same id regardless of when it was computed —
+ * which is what makes upsert-on-delivery-status-change and re-ingest dedupe
+ * work across the migration boundary.
+ */
+export function deriveAlertId(
+  alert: Pick<AlertPayload, 'contract_id' | 'transaction_hash' | 'rule_triggered'>
+): string {
+  return fnv1a(`${alert.contract_id}:${alert.transaction_hash}:${alert.rule_triggered}`)
 }
 
 export function seedMockAlerts(
@@ -407,38 +761,56 @@ export function seedMockAlerts(
     const sequence = index + 1
     const hash = `MOCK-${contractId.slice(0, 10)}-${sequence.toString().padStart(2, '0')}`
     const horizonHost = network === 'mainnet' ? 'horizon.stellar.org' : 'horizon-testnet.stellar.org'
+    const transaction_hash = `${hash}-${deterministicSuffix(contractId, sequence)}`
+    const rule_triggered = 'AnyTransaction'
     return {
+      id: deriveAlertId({ contract_id: contractId, transaction_hash, rule_triggered }),
       label: `Mock Alert ${sequence}`,
       contract_id: contractId,
       network,
-      rule_triggered: 'AnyTransaction',
-      transaction_hash: `${hash}-${deterministicSuffix(contractId, sequence)}`,
+      rule_triggered,
+      transaction_hash,
       amount: 10 + index * 5,
       timestamp: now - index * 15 * 60 * 1000,
       horizon_link: `https://${horizonHost}/transactions/${hash}`,
     }
   })
 
-  save(ALERTS_KEY, [...alerts, ...load(ALERTS_KEY, AlertPayloadSchema)])
-  notify(ALERTS_KEY)
+  if (save(ALERTS_KEY, [...alerts, ...load(ALERTS_KEY, AlertPayloadSchema)], 'seedMockAlerts')) {
+    notify(ALERTS_KEY)
+  }
 }
 
+/**
+ * Appends a new alert, or — when its derived/stored id matches an alert
+ * already on disk — updates that entry in place (#748). This is what makes
+ * a webhook delivery-status update (e.g. retrying -> delivered) replace the
+ * existing row instead of appending a duplicate, and makes re-ingesting the
+ * same core event idempotent.
+ */
 export function addAlert(alert: AlertPayload | (AlertPayload & { contractId?: string; id?: string })): void {
-  const normalizedAlert = {
-    ...alert,
-    contract_id: alert.contract_id ?? (alert as { contractId?: string }).contractId,
-  }
-  const all = [...load(ALERTS_KEY, AlertPayloadSchema), normalizedAlert]
-  
+  const contract_id = alert.contract_id ?? (alert as { contractId?: string }).contractId ?? ''
+  const id = alert.id ?? deriveAlertId({ ...alert, contract_id })
+  const normalizedAlert: AlertPayload = { ...alert, contract_id, id }
+
+  const existing = load(ALERTS_KEY, AlertPayloadSchema)
+  const matchIndex = existing.findIndex((a) => a.id === id)
+  const all =
+    matchIndex === -1
+      ? [...existing, normalizedAlert]
+      : existing.map((a, i) => (i === matchIndex ? normalizedAlert : a))
+
   // Sort by timestamp descending to keep newest alerts, then trim per-contract
   all.sort((a, b) => b.timestamp - a.timestamp)
-  
+
+  const { perContractCap } = getEffectiveRetention()
   const counts: Record<string, number> = {}
-  save(ALERTS_KEY, all.filter((a) => {
+  if (save(ALERTS_KEY, all.filter((a) => {
     counts[a.contract_id] = (counts[a.contract_id] ?? 0) + 1
-    return counts[a.contract_id] <= MAX_ALERTS_PER_CONTRACT
-  }))
-  notify(ALERTS_KEY)
+    return counts[a.contract_id] <= perContractCap
+  }), 'addAlert')) {
+    notify(ALERTS_KEY)
+  }
 }
 
 export const saveAlert = addAlert
@@ -453,13 +825,27 @@ export interface DailyAlertCount {
   count: number
 }
 
+/**
+ * Formats a Date as a UTC date key "YYYY-MM-DD".
+ *
+ * Alert timestamps are always UTC (Unix ms from the txwatch-core engine).
+ * Using UTC methods here ensures that an alert at e.g. 2024-01-15T01:00:00Z
+ * is counted on 2024-01-15 regardless of the user's local timezone.
+ */
 function formatDateKey(d: Date): string {
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
+  const year = d.getUTCFullYear()
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
 
+/**
+ * Returns `days` consecutive UTC date buckets (oldest first) with alert counts.
+ *
+ * All date arithmetic uses UTC so that the heatmap is consistent across
+ * timezones — a bucket labelled "2024-01-15" always covers the UTC calendar
+ * day 2024-01-15T00:00:00Z – 2024-01-15T23:59:59.999Z.
+ */
 export function getDailyAlertCounts(
   contractIdOrAlerts: string | AlertPayload[],
   days = 30
@@ -477,12 +863,15 @@ export function getDailyAlertCounts(
   }
 
   const result: DailyAlertCount[] = []
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  // Anchor "today" to midnight UTC so the grid is timezone-stable.
+  const nowUtc = new Date()
+  const todayUtc = new Date(
+    Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate())
+  )
 
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(d.getDate() - i)
+    const d = new Date(todayUtc)
+    d.setUTCDate(d.getUTCDate() - i)
     const key = formatDateKey(d)
     result.push({
       date: key,
@@ -505,32 +894,20 @@ export function onContractsChange(callback: () => void): () => void {
 
 /**
  * API key management for txwatch-core backend authentication.
- *
- * The key is stored in localStorage under `STORAGE_KEYS.API_KEY` and sent as a
- * Bearer token on requests to the txwatch-core API when
- * `NEXT_PUBLIC_API_URL` is configured.
+ * Credentials can use persistent localStorage or tab-scoped sessionStorage.
  */
-const API_KEY_STORAGE_KEY = STORAGE_KEYS.API_KEY
-
-export function getApiKey(): string | null {
-  const storage = getStorage()
-  if (!storage) return null
-  return storage.getItem(API_KEY_STORAGE_KEY)
-}
-
-export function setApiKey(key: string): void {
-  const storage = getStorage()
-  if (!storage) return
-  const trimmed = key.trim()
-  if (trimmed) {
-    storage.setItem(API_KEY_STORAGE_KEY, trimmed)
-  } else {
-    storage.removeItem(API_KEY_STORAGE_KEY)
-  }
-}
-
-export function clearApiKey(): void {
-  const storage = getStorage()
-  if (!storage) return
-  storage.removeItem(API_KEY_STORAGE_KEY)
-}
+export type {
+  CredentialStorageMode,
+} from '@/lib/credentialStorage'
+export {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  getApiKeyStorageMode,
+  setApiKeyStorageMode,
+  getStreamToken,
+  setStreamToken,
+  clearStreamToken,
+  getStreamTokenStorageMode,
+  setStreamTokenStorageMode,
+} from '@/lib/credentialStorage'

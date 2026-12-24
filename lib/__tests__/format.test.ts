@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { formatDate, formatDateTime, formatRuleSummary } from '../format'
+import { formatDate, formatDateTime, formatRuleSummary, exportRulesToToml } from '../format'
 import { truncateId } from '../stellar'
 import { AlertRule } from '@/types'
 
@@ -61,6 +61,12 @@ describe('formatDateTime', () => {
 })
 
 describe('formatRuleSummary', () => {
+  it('renders token LargeTransfer with the token threshold, not threshold_xlm', () => {
+    const asset = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+    const rule: AlertRule = { type: 'LargeTransfer', asset, threshold: 42, threshold_xlm: 999 }
+    expect(formatRuleSummary(rule)).toMatch(/^>= 42 \(/)
+  })
+
   it('formats LargeTransfer with a threshold', () => {
     const rule: AlertRule = { type: 'LargeTransfer', threshold_xlm: 1000 }
     expect(formatRuleSummary(rule)).toBe('>= 1000 XLM')
@@ -69,6 +75,23 @@ describe('formatRuleSummary', () => {
   it('formats LargeTransfer with a zero threshold', () => {
     const rule: AlertRule = { type: 'LargeTransfer', threshold_xlm: 0 }
     expect(formatRuleSummary(rule)).toBe('>= 0 XLM')
+  })
+
+  it('formats token-denominated LargeTransfer with asset and threshold', () => {
+    const asset = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+    const rule: AlertRule = { type: 'LargeTransfer', asset, threshold: 500 }
+    const result = formatRuleSummary(rule)
+    // Should show the threshold value and a truncated version of the contract ID
+    expect(result).toContain('500')
+    expect(result).not.toContain('undefined')
+    expect(result).not.toContain('XLM')
+    expect(result).toMatch(/^>= 500 \(/)
+  })
+
+  it('does not show "undefined XLM" when asset is set but threshold_xlm is absent', () => {
+    const asset = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+    const rule: AlertRule = { type: 'LargeTransfer', asset, threshold: 100 }
+    expect(formatRuleSummary(rule)).not.toBe('>= undefined XLM')
   })
 
   it('formats FunctionCalled with a function name', () => {
@@ -109,6 +132,22 @@ describe('formatRuleSummary', () => {
     expect(formatRuleSummary(rule)).toBe('')
   })
 
+  it('formats HighFee with a stroops threshold', () => {
+    const rule: AlertRule = { type: 'HighFee', threshold_stroops: 100000 }
+    expect(formatRuleSummary(rule)).toBe('> 100000 stroops')
+  })
+
+  it('formats FunctionCallCount with its function name and minimum count', () => {
+    const rule: AlertRule = { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }
+    expect(formatRuleSummary(rule)).toBe('mint >= 3 calls')
+  })
+
+  it('falls back gracefully for FunctionCallCount without a name or count', () => {
+    expect(formatRuleSummary({ type: 'FunctionCallCount' })).toBe('function calls')
+    expect(formatRuleSummary({ type: 'FunctionCallCount', function_name: 'mint' })).toBe('mint')
+    expect(formatRuleSummary({ type: 'FunctionCallCount', min_count: 2 })).toBe('>= 2 calls')
+  })
+
   it('covers every AlertRuleType variant', () => {
     const types: AlertRule['type'][] = [
       'LargeTransfer',
@@ -116,10 +155,20 @@ describe('formatRuleSummary', () => {
       'AnyTransaction',
       'FunctionCalled',
       'TransactionFailed',
+      'HighFee',
     ]
     for (const type of types) {
       expect(formatRuleSummary({ type })).toBeTypeOf('string')
     }
+  })
+})
+
+describe('exportRulesToToml', () => {
+  it('exports FunctionCallCount with function_name and min_count', () => {
+    const rule: AlertRule = { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }
+    expect(exportRulesToToml([rule])).toBe(
+      '[[rules]]\ntype = "FunctionCallCount"\nfunction_name = "mint"\nmin_count = 3\n'
+    )
   })
 })
 

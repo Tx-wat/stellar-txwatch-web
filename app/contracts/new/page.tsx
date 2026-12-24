@@ -1,17 +1,38 @@
 'use client'
 
+import dynamic from 'next/dynamic'
+import { useState, useRef, useEffect, useMemo } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { getNetworkDetails } from '@stellar/freighter-api'
 import { AlertRule, Network, WatchedContract } from '@/types'
-import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
+import {
+  isValidContractId,
+  isValidUrl,
+  isValidAccountId,
+  checkContractExists,
+} from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
+import { isValidContractId, isValidUrl, isValidAccountId } from '@/lib/stellar'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { importContractsFromCsv, type CsvImportResult } from '@/lib/contractCsv'
 import { sendTestWebhook } from '@/lib/api'
+import { readLastRegistration, writeLastRegistration } from '@/lib/lastRegistration'
+import PrefillNote from '@/components/PrefillNote'
+import { useContracts } from '@/hooks/useContracts'
 import { useFreighterConnection } from '@/hooks/useFreighterConnection'
-import RuleBuilder from '@/components/RuleBuilder'
 import FreighterConnect from '@/components/FreighterConnect'
 import Toast from '@/components/Toast'
 import Button from '@/components/ui/Button'
+import { useIsOffline } from '@/hooks/useConnectivity'
+import { getConnectivitySnapshot } from '@/lib/connectivity'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 const DRAFT_STORAGE_KEY = STORAGE_KEYS.NEW_CONTRACT_DRAFT
 
@@ -20,6 +41,7 @@ interface ContractDraft {
   contractId: string
   network: Network
   webhookUrl: string
+  fallbackWebhookUrl?: string
   rules: AlertRule[]
   group?: string
   tags?: string[]
@@ -62,6 +84,70 @@ interface ImportSummary {
 const VALID_NETWORKS: Network[] = ['testnet', 'mainnet', 'futurenet']
 const CSV_HEADER = ['contract_id', 'label', 'network', 'webhook_url']
 
+interface ConfirmDialogProps {
+  open: boolean
+  title: string
+  message: string
+  confirmLabel: string
+  cancelLabel: string
+  onConfirm: () => void
+  onCancel: () => void
+}
+
+/** Small local dialog so the form has no dependency on a removed component. */
+function ConfirmDialog({
+  open,
+  title,
+  message,
+  confirmLabel,
+  cancelLabel,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
+  useEffect(() => {
+    if (!open) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') onCancel()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open, onCancel])
+
+  if (!open) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="leave-confirm-title"
+        aria-describedby="leave-confirm-message"
+        className="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 p-6 shadow-xl"
+      >
+        <h2 id="leave-confirm-title" className="text-lg font-semibold text-zinc-100">
+          {title}
+        </h2>
+        <p id="leave-confirm-message" className="mt-2 text-sm text-zinc-400">
+          {message}
+        </p>
+        <div className="mt-6 flex justify-end gap-3">
+          <Button onClick={onCancel} variant="ghost" size="lg">
+            {cancelLabel}
+          </Button>
+          <Button onClick={onConfirm} variant="secondary" size="lg">
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function parseCsvLine(line: string): string[] {
   const cells: string[] = []
   let current = ''
@@ -87,8 +173,10 @@ function parseCsvLine(line: string): string[] {
   cells.push(current)
   return cells.map((c) => c.trim())
 }
+type ImportSummary = CsvImportResult
 
 export default function NewContractPage() {
+  const offline = useIsOffline()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { isConnected, publicKey } = useFreighterConnection()
@@ -101,29 +189,152 @@ export default function NewContractPage() {
   const [contractId, setContractId] = useState('')
   const [network, setNetwork] = useState<Network>('testnet')
   const [webhookUrl, setWebhookUrl] = useState('')
+  const [fallbackWebhookUrl, setFallbackWebhookUrl] = useState('')
   const [webhookSecret, setWebhookSecret] = useState('')
   const [showSecret, setShowSecret] = useState(false)
   const [rules, setRules] = useState<AlertRule[]>([])
   const [signers, setSigners] = useState<string[]>([])
   const [signerInput, setSignerInput] = useState('')
   const [errors, setErrors] = useState<FormErrors>({})
+  // The review step sits between validation and the actual save (#660)
+  const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testStatus, setTestStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle')
   const [testError, setTestError] = useState<string | null>(null)
   const [testStatusCode, setTestStatusCode] = useState<number | null>(null)
+  const [testBodyPreview, setTestBodyPreview] = useState<string | null>(null)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [contractCheck, setContractCheck] = useState<'idle' | 'checking' | 'found' | 'not_found' | 'error'>('idle')
+  const [draftRestored, setDraftRestored] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
+  const [importing, setImporting] = useState(false)
+  // Which fields currently hold values prefilled from the last registration (#825)
+  const [prefilled, setPrefilled] = useState<{ network: boolean; webhook: boolean }>({
+    network: false,
+    webhook: false,
+  })
   const testAbortRef = useRef<AbortController | null>(null)
   const contractCheckSeqRef = useRef(0)
+  const draftLoadedRef = useRef(false)
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const pendingNavigationRef = useRef<string | null>(null)
+  const duplicateId = searchParams.get('duplicate')
+
+  interface FormSnapshot {
+    label: string
+    group: string
+    contractId: string
+    network: Network
+    webhookUrl: string
+    fallbackWebhookUrl: string
+    rules: AlertRule[]
+  }
+  const [initialValues, setInitialValues] = useState<FormSnapshot>({
+    label: '',
+    group: '',
+    contractId: '',
+    network: 'testnet',
+    webhookUrl: '',
+    fallbackWebhookUrl: '',
+    rules: [],
+  })
 
   useEffect(() => {
     document.title = 'Add Contract · TxWatch'
     return () => { testAbortRef.current?.abort() }
   }, [])
 
+  // Hydrate the form from an existing contract when opened via ?duplicate=<id>.
+  useEffect(() => {
+    if (!duplicateId) return
+    const source = getContracts().find((candidate) => candidate.id === duplicateId)
+    if (source) {
+      const hydrated: FormSnapshot = {
+        label: `${source.label} (copy)`,
+        group: source.group ?? '',
+        contractId: source.contract_id,
+        network: source.network,
+        webhookUrl: source.webhook_url,
+        fallbackWebhookUrl: source.fallback_webhook_url ?? '',
+        rules: source.rules,
+      }
+      setLabel(hydrated.label)
+      setGroup(hydrated.group)
+      setContractId(hydrated.contractId)
+      setNetwork(hydrated.network)
+      setWebhookUrl(hydrated.webhookUrl)
+      setFallbackWebhookUrl(hydrated.fallbackWebhookUrl)
+      setRules(hydrated.rules)
+      setInitialValues(hydrated)
+    }
+  }, [duplicateId])
+
+  const isDirty = useMemo(() => {
+    if (saved) return false
+    return (
+      label !== initialValues.label ||
+      group !== initialValues.group ||
+      contractId !== initialValues.contractId ||
+      network !== initialValues.network ||
+      webhookUrl !== initialValues.webhookUrl ||
+      fallbackWebhookUrl !== initialValues.fallbackWebhookUrl ||
+      JSON.stringify(rules) !== JSON.stringify(initialValues.rules)
+    )
+  }, [saved, label, group, contractId, network, webhookUrl, fallbackWebhookUrl, rules, initialValues])
+
+  const existingGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          contracts
+            .map((contract) => contract.group?.trim())
+            .filter((value): value is string => Boolean(value))
+        )
+      ).sort((a, b) => a.localeCompare(b)),
+    [contracts]
+  )
+
+  useEffect(() => {
+    if (!isDirty) return
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ''
+      return ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isDirty])
+
+  function requestNavigation(target: string | null) {
+    if (!isDirty) {
+      if (target) router.push(target)
+      else router.back()
+      return
+    }
+    pendingNavigationRef.current = target
+    setShowLeaveConfirm(true)
+  }
+
+  function handleLeaveConfirm() {
+    setShowLeaveConfirm(false)
+    const target = pendingNavigationRef.current
+    pendingNavigationRef.current = null
+    setSaved(true)
+    if (target) router.push(target)
+    else router.back()
+  }
+
+  function handleLeaveCancel() {
+    setShowLeaveConfirm(false)
+    pendingNavigationRef.current = null
+  }
+
   async function runContractCheck(id: string, net: Network) {
     const trimmed = id.trim()
-    if (!trimmed || !isValidContractId(trimmed)) {
+    if (!trimmed || !isValidContractId(trimmed) || getConnectivitySnapshot()) {
       setContractCheck('idle')
       return
     }
@@ -153,7 +364,18 @@ export default function NewContractPage() {
           setNetwork(draft.network)
         }
         if (typeof draft.webhookUrl === 'string') setWebhookUrl(draft.webhookUrl)
+        if (typeof draft.fallbackWebhookUrl === 'string') setFallbackWebhookUrl(draft.fallbackWebhookUrl)
         if (Array.isArray(draft.rules)) setRules(draft.rules)
+        setInitialValues({
+          label: typeof draft.label === 'string' ? draft.label : '',
+          group: typeof draft.group === 'string' ? draft.group : '',
+          contractId: typeof draft.contractId === 'string' ? draft.contractId : '',
+          network:
+            draft.network === 'mainnet' || draft.network === 'futurenet' ? draft.network : 'testnet',
+          webhookUrl: typeof draft.webhookUrl === 'string' ? draft.webhookUrl : '',
+          fallbackWebhookUrl: typeof draft.fallbackWebhookUrl === 'string' ? draft.fallbackWebhookUrl : '',
+          rules: Array.isArray(draft.rules) ? draft.rules : [],
+        })
         setDraftRestored(true)
       }
     } catch {
@@ -161,6 +383,29 @@ export default function NewContractPage() {
     }
     draftLoadedRef.current = true
   }, [])
+
+  // Prefill network and webhook host from the last successful registration (#825).
+  // Skipped when a draft is being restored or the form opens to duplicate a contract.
+  // Only non-secret attributes are prefilled: no label, contract ID, rules or secret.
+  useEffect(() => {
+    if (duplicateId) return
+    try {
+      if (sessionStorage.getItem(DRAFT_STORAGE_KEY)) return
+    } catch {
+      return
+    }
+    const last = readLastRegistration()
+    if (!last) return
+    setNetwork(last.network)
+    if (last.webhookOrigin) setWebhookUrl(`${last.webhookOrigin}/`)
+    setPrefilled({ network: true, webhook: last.webhookOrigin !== null })
+  }, [duplicateId])
+
+  function clearPrefill(field: 'network' | 'webhook') {
+    if (field === 'network') setNetwork('testnet')
+    else setWebhookUrl('')
+    setPrefilled((prev) => ({ ...prev, [field]: false }))
+  }
 
   // Debounced draft persistence (test results are intentionally excluded)
   useEffect(() => {
@@ -170,7 +415,7 @@ export default function NewContractPage() {
       try {
         sessionStorage.setItem(
           DRAFT_STORAGE_KEY,
-          JSON.stringify({ label, group, tags, contractId, network, webhookUrl, rules })
+          JSON.stringify({ label, group, tags, contractId, network, webhookUrl, fallbackWebhookUrl, rules })
         )
       } catch {
         // ignore storage errors
@@ -179,7 +424,7 @@ export default function NewContractPage() {
     return () => {
       if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
     }
-  }, [label, group, tags, contractId, network, webhookUrl, rules])
+  }, [label, group, tags, contractId, network, webhookUrl, fallbackWebhookUrl, rules])
 
   function clearDraft() {
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
@@ -199,6 +444,7 @@ export default function NewContractPage() {
     setContractId('')
     setNetwork('testnet')
     setWebhookUrl('')
+    setFallbackWebhookUrl('')
     setRules([])
     setErrors({})
     setTestStatus('idle')
@@ -206,6 +452,16 @@ export default function NewContractPage() {
     setTestStatusCode(null)
     setNetworkWarning(null)
     setDraftRestored(false)
+    setSaved(false)
+    setInitialValues({
+      label: '',
+      group: '',
+      contractId: '',
+      network: 'testnet',
+      webhookUrl: '',
+      fallbackWebhookUrl: '',
+      rules: [],
+    })
   }
 
   // Pre-fill the connected wallet as the first signer (only when empty)
@@ -285,16 +541,15 @@ export default function NewContractPage() {
   }
 
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter) return
     try {
-      const walletNetwork = await window.freighter?.getNetwork()
+      const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
         testnet: 'TESTNET',
         mainnet: 'PUBLIC',
         futurenet: 'FUTURENET',
       }
       const expectedNetwork = networkMap[selectedNetwork]
-      if (walletNetwork !== expectedNetwork) {
+      if (walletNetwork && walletNetwork !== expectedNetwork) {
         setNetworkWarning(
           `Your wallet is on ${walletNetwork}, but this contract is on ${selectedNetwork.toUpperCase()}`
         )
@@ -304,6 +559,12 @@ export default function NewContractPage() {
     } catch {
       setNetworkWarning(null)
     }
+  }
+
+  function handleReview() {
+    const e = validate()
+    if (Object.keys(e).length > 0) { setErrors(e); return }
+    setReviewing(true)
   }
 
   async function handleSave() {
@@ -316,7 +577,6 @@ export default function NewContractPage() {
     }
 
     setSaving(true)
-    const now = Date.now()
     const contract: WatchedContract = {
       id: crypto.randomUUID(),
       label: label.trim(),
@@ -326,11 +586,13 @@ export default function NewContractPage() {
       network,
       rules,
       webhook_url: webhookUrl.trim(),
+      fallback_webhook_url: fallbackWebhookUrl.trim() || undefined,
       webhook_secret: webhookSecret.trim() || undefined,
       created_at: Date.now(),
       updated_at: Date.now(),
     }
     await addContract(contract)
+    writeLastRegistration(network, contract.webhook_url)
     try {
       sessionStorage.setItem(STORAGE_KEYS.LAST_CREATED_CONTRACT, contract.id)
     } catch {
@@ -360,8 +622,9 @@ export default function NewContractPage() {
     setTestStatus('sending')
     setTestError(null)
     setTestStatusCode(null)
+    setTestBodyPreview(null)
     try {
-      const { status, ok } = await sendTestWebhook(
+      const { status, ok, bodyPreview } = await sendTestWebhook(
         trimmedWebhookUrl,
         trimmedContractId,
         network,
@@ -369,6 +632,7 @@ export default function NewContractPage() {
         signers.length > 0 ? signers : undefined
       )
       setTestStatusCode(status)
+      setTestBodyPreview(bodyPreview)
       if (ok) {
         setTestStatus('ok')
       } else {
@@ -456,6 +720,7 @@ export default function NewContractPage() {
           rules: [],
           webhook_url: rowWebhookUrl,
           created_at: Date.now(),
+          updated_at: Date.now(),
         }
         saveContract(contract)
         seen.add(`${rowContractId}:${rowNetwork}`)
@@ -463,6 +728,11 @@ export default function NewContractPage() {
       })
 
       setImportSummary({ imported, skipped, errors: rowErrors })
+      // Shared with the contracts list page so both entry points apply the
+      // same validation and duplicate detection (issue #559).
+      const result = importContractsFromCsv(text)
+      const { imported, skipped } = result
+      setImportSummary(result)
       setToast({
         message: `${imported} contract${imported === 1 ? '' : 's'} imported, ${skipped} skipped`,
         type: skipped > 0 ? 'error' : 'success',
@@ -503,10 +773,51 @@ export default function NewContractPage() {
           <li aria-current="page" className="text-zinc-300">New</li>
         </ol>
       </nav>
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-100">Add Contract</h1>
-        <p className="text-sm text-zinc-500 mt-1">Register a Soroban contract to monitor</p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 data-tour-new-contract-form className="text-2xl font-bold text-zinc-100">Add Contract</h1>
+          <p className="text-sm text-zinc-500 mt-1">Register a Soroban contract to monitor</p>
+        </div>
+        <div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            aria-label="Import contracts from CSV"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) void handleCsvFile(file)
+            }}
+          />
+          <Button
+            onClick={handleImportClick}
+            disabled={importing}
+            variant="secondary"
+            size="lg"
+            className="whitespace-nowrap"
+          >
+            {importing ? 'Importing…' : 'Import CSV'}
+          </Button>
+        </div>
       </div>
+
+      {importSummary && (
+        <div className="rounded-lg border border-zinc-700 bg-zinc-900 p-4 space-y-2">
+          <p className="text-sm text-zinc-200">
+            {importSummary.imported} contract{importSummary.imported === 1 ? '' : 's'} imported, {importSummary.skipped} skipped
+          </p>
+          {importSummary.errors.length > 0 && (
+            <ul className="space-y-1">
+              {importSummary.errors.map((error, index) => (
+                <li key={index} className="text-xs text-red-400">
+                  {error.line > 0 ? `Row ${error.line}: ` : ''}{error.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {draftRestored && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-4 py-3">
@@ -616,6 +927,7 @@ export default function NewContractPage() {
             <p className="mt-1 text-xs text-amber-400">Not found on {network.charAt(0).toUpperCase() + network.slice(1)} — you can still save</p>
           )}
           {contractCheck === 'error' && <p className="mt-1 text-xs text-zinc-500">Could not verify (RPC unavailable)</p>}
+          {offline && <p className="mt-1 text-xs text-amber-400">Offline — on-chain check paused. You can still save locally.</p>}
           {errors.contract_id && <p className="mt-1 text-xs text-red-400">{errors.contract_id}</p>}
         </div>
 
@@ -626,8 +938,7 @@ export default function NewContractPage() {
             value={network}
             onChange={(e) => {
               const newNetwork = e.target.value as Network
-              setNetwork(newNetwork)
-              checkNetworkMismatch(newNetwork)
+              setNetwork(newNetwork); setPrefilled((prev) => ({ ...prev, network: false }))
               checkNetworkMismatch(newNetwork)
             }}
             className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-indigo-500 transition-colors"
@@ -636,6 +947,7 @@ export default function NewContractPage() {
             <option value="mainnet">Mainnet</option>
             <option value="futurenet">Futurenet</option>
           </select>
+          {prefilled.network && <PrefillNote onClear={() => clearPrefill('network')} />}
           {networkWarning && (
             <p className="mt-2 text-sm text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2">
               ⚠️ {networkWarning}
@@ -651,7 +963,12 @@ export default function NewContractPage() {
               type="url"
               placeholder="https://your-server.com/webhook"
               value={webhookUrl}
-              onChange={(e) => {              setWebhookUrl(e.target.value); setErrors((prev) => ({ ...prev, webhook_url: undefined })); setTestStatus('idle'); setTestStatusCode(null) }}
+              onChange={(e) => {              setWebhookUrl(e.target.value); setPrefilled((prev) => ({ ...prev, webhook: false })); setErrors((prev) => ({ ...prev, webhook_url: undefined })); setTestStatus('idle'); setTestStatusCode(null) }}
+              onBlur={() => {
+                // Check the format as soon as the field loses focus (#656)
+                const url = webhookUrl.trim()
+                if (url && !isValidUrl(url)) setErrors((prev) => ({ ...prev, webhook_url: 'Must be a valid http/https URL' }))
+              }}
               className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
             />
             <Button
@@ -665,9 +982,38 @@ export default function NewContractPage() {
             </Button>
           </div>
           <p className="mt-1.5 text-xs text-zinc-400">HTTP and HTTPS are supported. Example: <span className="font-mono">https://api.example.com/alerts</span></p>
+          {prefilled.webhook && <PrefillNote onClear={() => clearPrefill('webhook')} />}
           {errors.webhook_url && <p className="mt-1 text-xs text-red-400">{errors.webhook_url}</p>}
           {testStatus === 'error' && testError && <p className="mt-1 text-xs text-red-400">{testError}</p>}
           {testStatus === 'ok' && <p className="mt-1 text-xs text-emerald-400">Test payload delivered — {testStatusCode} received</p>}
+          {(testStatus === 'ok' || testStatus === 'error') && testBodyPreview && (
+            <div className="mt-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2">
+              <p className="text-xs text-zinc-500 mb-1">
+                Response {testStatusCode !== null && <span className="font-mono">({testStatusCode})</span>}
+              </p>
+              <pre className="text-xs text-zinc-400 whitespace-pre-wrap break-all font-mono">{testBodyPreview}</pre>
+            </div>
+          )}
+        </div>
+
+        {/* Fallback Webhook URL */}
+        <div>
+          <label htmlFor="fallback-webhook-url" className="block text-sm font-medium text-zinc-300 mb-1.5">
+            Fallback Webhook <span className="text-zinc-500 font-normal">(optional)</span>
+          </label>
+          <input
+            id="fallback-webhook-url"
+            type="url"
+            placeholder="https://your-backup-server.com/webhook"
+            value={fallbackWebhookUrl}
+            onChange={(event) => {
+              setFallbackWebhookUrl(event.target.value)
+              setErrors((prev) => ({ ...prev, fallback_webhook_url: undefined }))
+            }}
+            className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
+          />
+          <p className="mt-1.5 text-xs text-zinc-400">Used as an escalation endpoint if the primary webhook fails after retries.</p>
+          {errors.fallback_webhook_url && <p className="mt-1 text-xs text-red-400">{errors.fallback_webhook_url}</p>}
         </div>
 
         {/* Webhook Secret */}
@@ -690,6 +1036,47 @@ export default function NewContractPage() {
             </button>
           </div>
           <p className="mt-1.5 text-xs text-zinc-400">Used to sign payloads with HMAC-SHA256. Receivers can verify the X-TxWatch-Signature header.</p>
+        </div>
+
+        {/* Additional Signers */}
+        <div>
+          <label htmlFor="additional-signer" className="block text-sm font-medium text-zinc-300 mb-1.5">
+            Additional Signers <span className="text-zinc-500 font-normal">(optional)</span>
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="additional-signer"
+              type="text"
+              placeholder="G…"
+              value={signerInput}
+              onChange={(event) => setSignerInput(event.target.value)}
+              className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-indigo-500 transition-colors"
+            />
+            <Button onClick={addSigner} variant="secondary" size="lg" className="whitespace-nowrap">
+              Add signer
+            </Button>
+          </div>
+          {signers.length > 0 && (
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {signers.map((signer) => (
+                <li
+                  key={signer}
+                  className="flex items-center gap-2 rounded-full border border-zinc-700 bg-zinc-800/60 px-3 py-1 text-xs font-mono text-zinc-300"
+                >
+                  <span>{signer}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeSigner(signer)}
+                    className="text-zinc-500 hover:text-red-400 transition-colors"
+                    aria-label={`Remove signer ${signer}`}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {errors.signers && <p className="mt-1 text-xs text-red-400">{errors.signers}</p>}
         </div>
 
         {/* Alert Rules */}
@@ -716,15 +1103,42 @@ export default function NewContractPage() {
           </p>
         )}
 
+        {reviewing && (
+          <section aria-label="Review contract" className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 space-y-3 text-sm text-zinc-300">
+            <h2 className="font-semibold text-zinc-100">Review before registering</h2>
+            <dl className="grid gap-2 sm:grid-cols-[max-content_1fr]">
+              <dt className="text-zinc-500">Label</dt>
+              <dd>{label.trim()}</dd>
+              <dt className="text-zinc-500">Contract ID</dt>
+              <dd className="font-mono break-all">{contractId.trim()}</dd>
+              <dt className="text-zinc-500">Network</dt>
+              <dd>{network}</dd>
+              <dt className="text-zinc-500">Webhook URL</dt>
+              <dd className="break-all">{webhookUrl.trim()}</dd>
+              <dt className="text-zinc-500">Rules</dt>
+              <dd>{rules.length}</dd>
+            </dl>
+          </section>
+        )}
+
         {/* Actions */}
         <div className="flex items-center gap-3 pt-2">
+          {reviewing && (
+            <Button
+              onClick={() => setReviewing(false)}
+              variant="ghost"
+              size="lg"
+            >
+              Back
+            </Button>
+          )}
           <Button
-            onClick={handleSave}
+            onClick={reviewing ? handleSave : handleReview}
             loading={saving}
             variant="primary"
             size="lg"
           >
-            {saving ? 'Saving...' : 'Save Contract'}
+            {reviewing ? (saving ? 'Saving...' : 'Confirm registration') : 'Review'}
           </Button>
           <Button
             onClick={() => requestNavigation(null)}

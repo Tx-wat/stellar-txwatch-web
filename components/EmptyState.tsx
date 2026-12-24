@@ -7,6 +7,8 @@ interface EmptyStateProps {
   description: string
   action?: React.ReactNode
   quickStart?: boolean
+  /** Optional keyboard-shortcut hint rendered below the action. */
+  shortcutHint?: string
 }
 
 const QUICK_START_STEPS = [
@@ -36,7 +38,7 @@ const QUICK_START_STEPS = [
   },
 ] as const
 
-export default function EmptyState({ title, description, action, quickStart }: EmptyStateProps) {
+export default function EmptyState({ title, description, action, quickStart, shortcutHint }: EmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
       <div className="w-16 h-16 rounded-full bg-zinc-800 flex items-center justify-center mb-4">
@@ -91,6 +93,16 @@ export default function EmptyState({ title, description, action, quickStart }: E
             ))}
           </ol>
         </div>
+      )}
+
+      {shortcutHint && (
+        <p className="mt-4 text-xs text-zinc-500">
+          Tip: press{' '}
+          <kbd className="rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
+            {shortcutHint}
+          </kbd>{' '}
+          to add a contract
+        </p>
       )}
     </div>
   )

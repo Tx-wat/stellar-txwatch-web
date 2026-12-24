@@ -1,8 +1,27 @@
 'use client'
 
+/**
+ * AlertHeatmap — 30-day (or configurable) alert activity grid.
+ *
+ * ## Timezone behaviour
+ * Alert timestamps are Unix milliseconds produced by the txwatch-core engine,
+ * which always uses UTC.  All date bucketing in this component and in the
+ * underlying `getDailyAlertCounts` helper therefore uses UTC methods
+ * (`getUTCFullYear`, `getUTCDate`, etc.) so that a bucket labelled
+ * "2024-01-15" always covers the UTC calendar day
+ * 2024-01-15T00:00:00Z – 2024-01-15T23:59:59.999Z, regardless of the
+ * viewer's local timezone.
+ *
+ * Tooltip dates are formatted with `timeZone: 'UTC'` for the same reason —
+ * constructing the display date from the YYYY-MM-DD key via `Date.UTC` avoids
+ * the browser reinterpreting midnight as a local timestamp and shifting the
+ * displayed day by one for users behind UTC.
+ */
+
 import { useMemo, useState } from 'react'
 import { AlertPayload } from '@/types'
-import { getDailyAlertCounts, DailyAlertCount } from '@/lib/storage'
+import { getAlerts } from '@/lib/storage'
+import { selectDailyAlertBuckets, type DailyAlertBucket } from '@/lib/alertSelectors'
 
 export interface AlertHeatmapProps {
   alerts?: AlertPayload[]
@@ -11,14 +30,22 @@ export interface AlertHeatmapProps {
   className?: string
 }
 
+/**
+ * Formats a "YYYY-MM-DD" UTC date key for display.
+ *
+ * The key always represents a UTC calendar day, so we construct the Date with
+ * `Date.UTC` to avoid the browser reinterpreting it in the local timezone
+ * (which would shift the displayed date by one day for users behind UTC).
+ */
 function formatTooltipDate(dateStr: string): string {
   try {
     const [year, month, day] = dateStr.split('-').map(Number)
-    const date = new Date(year, month - 1, day)
+    const date = new Date(Date.UTC(year, month - 1, day))
     return date.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      timeZone: 'UTC',
     })
   } catch {
     return dateStr
@@ -60,14 +87,14 @@ export default function AlertHeatmap({
 }: AlertHeatmapProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
 
-  const dailyCounts: DailyAlertCount[] = useMemo(() => {
+  const dailyCounts: DailyAlertBucket[] = useMemo(() => {
     if (alerts !== undefined) {
-      return getDailyAlertCounts(alerts, days)
+      return selectDailyAlertBuckets(alerts, days)
     }
     if (contractId) {
-      return getDailyAlertCounts(contractId, days)
+      return selectDailyAlertBuckets(getAlerts(contractId), days)
     }
-    return getDailyAlertCounts([], days)
+    return selectDailyAlertBuckets([], days)
   }, [alerts, contractId, days])
 
   const totalAlerts = useMemo(() => {
@@ -156,6 +183,13 @@ export default function AlertHeatmap({
             )
           })}
         </div>
+      </div>
+
+      {/* Live region announces the hovered/focused cell's count for screen readers (issue #628) */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {hoveredIndex !== null && dailyCounts[hoveredIndex]
+          ? `${dailyCounts[hoveredIndex].count} ${dailyCounts[hoveredIndex].count === 1 ? 'alert' : 'alerts'} on ${formatTooltipDate(dailyCounts[hoveredIndex].date)}`
+          : ''}
       </div>
 
       {/* Date range footer */}

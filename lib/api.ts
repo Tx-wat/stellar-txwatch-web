@@ -1,36 +1,52 @@
 import { HORIZON_URLS, isValidUrl } from '@/lib/stellar'
-import type { Network } from '@/types'
+import { getApiKey } from '@/lib/credentialStorage'
+import type { Network, WatchedContract } from '@/types'
+import { reportNetworkFailure, reportNetworkSuccess } from '@/lib/connectivity'
 
-const BASE_URL = env.NEXT_PUBLIC_API_URL
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? ''
+
+/** Returns true when the backend API is configured. */
+export function isApiConfigured(): boolean {
+  return BASE_URL.length > 0
+}
+
+/**
+ * Returns authentication headers when an API key has been saved.
+ * When `NEXT_PUBLIC_API_URL` is configured this header is included on
+ * every request made via `apiFetch`.
+ */
+function getAuthHeaders(): Record<string, string> {
+  const key = getApiKey()
+  return key ? { Authorization: `Bearer ${key}` } : {}
+}
 
 export async function apiFetch<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
-  const headersRecord: Record<string, string> = {
-    'Content-Type': 'application/json',
+  const headers = new Headers(options?.headers)
+  if (!headers.has('content-type')) {
+    headers.set('Content-Type', 'application/json')
   }
-  if (options?.headers) {
-    if (options.headers instanceof Headers) {
-      options.headers.forEach((value, key) => {
-        headersRecord[key] = value
-      })
-    } else if (Array.isArray(options.headers)) {
-      options.headers.forEach(([key, value]) => {
-        headersRecord[key] = value
-      })
-    } else {
-      Object.assign(headersRecord, options.headers)
-    }
-  }
-  for (const [name, value] of Object.entries(getAuthHeaders())) {
-    headers.set(name, value)
+  const apiKey = getApiKey()
+  if (apiKey) {
+    headers.set('Authorization', `Bearer ${apiKey}`)
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers: headersRecord,
-  })
+  let res: Response
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers,
+    })
+  } catch (err) {
+    if (err instanceof TypeError) {
+      reportNetworkFailure()
+      throw new Error('Network offline — check your internet connection')
+    }
+    throw err
+  }
+  reportNetworkSuccess()
 
   if (!res.ok) {
     const text = await res.text()
@@ -47,6 +63,80 @@ export async function apiFetch<T>(
   }
 
   return res.json() as Promise<T>
+}
+
+/** Fetch all contracts from the backend API (GET /contracts). */
+export async function fetchContractsFromApi(): Promise<WatchedContract[]> {
+  return apiFetch<WatchedContract[]>('/contracts')
+}
+
+/** Save (upsert) a contract to the backend API (POST /contracts). */
+export async function saveContractToApi(contract: WatchedContract): Promise<void> {
+  await apiFetch<WatchedContract>('/contracts', {
+    method: 'POST',
+    body: JSON.stringify(contract),
+  })
+}
+
+/** Delete a contract from the backend API (DELETE /contracts/:id). */
+export async function deleteContractFromApi(id: string): Promise<void> {
+  await apiFetch<void>(`/contracts/${id}`, { method: 'DELETE' })
+}
+
+/**
+ * Pings the txwatch-core health endpoint with the stored API key.
+ * Falls back to the root path when /health is not exposed.
+ */
+export async function testApiConnection(signal?: AbortSignal): Promise<{
+  ok: boolean
+  status: number
+  message: string
+}> {
+  if (!BASE_URL) {
+    return {
+      ok: false,
+      status: 0,
+      message: 'NEXT_PUBLIC_API_URL is not configured',
+    }
+  }
+
+  // Callers pass their own AbortSignal; without one, fall back to a 10s timeout.
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let requestSignal = signal
+  if (!requestSignal) {
+    const controller = new AbortController()
+    timeoutId = setTimeout(() => controller.abort(), 10000)
+    requestSignal = controller.signal
+  }
+
+  try {
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    for (const [name, value] of Object.entries(getAuthHeaders())) {
+      headers.set(name, value)
+    }
+
+    const res = await fetch(`${BASE_URL}/health`, { headers, signal })
+    const target = res.status === 404 ? await fetch(`${BASE_URL}/`, { headers, signal }) : res
+    const ok = target.ok
+    return {
+      ok,
+      status: target.status,
+      message: ok
+        ? `Connected (${target.status})`
+        : res.status === 404
+          ? `Server reachable but returned ${target.status}`
+          : `Server returned ${target.status}`,
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    return {
+      ok: false,
+      status: 0,
+      message: error instanceof Error ? error.message : 'Connection failed',
+    }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
+  }
 }
 
 interface SorobanRpcResponse<T> {
@@ -113,6 +203,66 @@ export async function fetchContractInstance(
   return { liveUntilLedgerSeq: Number(entry.liveUntilLedgerSeq) }
 }
 
+/** Current ledger sequence from Soroban RPC, used to measure how close an instance is to expiry. */
+export async function fetchLatestLedger(network: Network = 'testnet'): Promise<number> {
+  const result = await sorobanRpcCall<{ sequence: number | string }>(network, 'getLatestLedger', {})
+  return Number(result.sequence)
+}
+
+const contractFunctionsCache = new Map<string, string[]>()
+
+/**
+ * Fetches the list of exported function names from a contract's Soroban
+ * spec, shared by both the FunctionCalled and AdminFunctionCalled rule
+ * inputs in RuleBuilder (issue #626). Results are cached per
+ * `network:contract_id` so re-opening the rule builder for the same
+ * contract doesn't re-fetch. Falls back to an empty list (plain text
+ * entry) if the spec can't be read, instead of throwing.
+ */
+export async function fetchContractFunctions(
+  contractId: string,
+  network: Network = 'testnet'
+): Promise<string[]> {
+  const cacheKey = `${network}:${contractId}`
+  const cached = contractFunctionsCache.get(cacheKey)
+  if (cached) return cached
+
+  try {
+    const { Contract, rpc } = await import('@stellar/stellar-sdk')
+    const server = new rpc.Server(SOROBAN_RPC_URLS[network])
+    const contract = new Contract(contractId)
+    // getContractSpec parses the WASM's exported contractspecv0 section
+    // into function/type definitions.
+    const spec = await (server as unknown as {
+      getContractSpec: (c: unknown) => Promise<{ funcs: () => Array<{ name: () => string }> }>
+    }).getContractSpec(contract)
+    const names = spec.funcs().map((f) => f.name()).filter(Boolean)
+    contractFunctionsCache.set(cacheKey, names)
+    return names
+  } catch {
+    contractFunctionsCache.set(cacheKey, [])
+    return []
+  }
+}
+
+/**
+ * Checks whether a contract instance exists on the given network by
+ * querying Soroban RPC for its ledger entry. Used to validate a
+ * contract_id before switching a watched contract to a new network
+ * (see issue #627).
+ */
+export async function contractExistsOnNetwork(
+  contractId: string,
+  network: Network
+): Promise<boolean> {
+  try {
+    await fetchContractInstance(contractId, network)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Invokes the token contract's `decimals()` function via Soroban RPC
  * simulation and returns the token's decimal precision.
@@ -148,21 +298,28 @@ export async function fetchTokenDecimals(
     throw new Error('decimals() returned an unexpected value')
   }
   const tail = bytes.slice(-4)
-  const value =
+  return (
     ((parseInt(tail[0], 16) << 24) |
       (parseInt(tail[1], 16) << 16) |
       (parseInt(tail[2], 16) << 8) |
       parseInt(tail[3], 16)) >>>
     0
-  return value
+  )
 }
 
+/**
+ * Sends a mock alert payload to a webhook URL so users can verify delivery
+ * before going live. Resolves with the HTTP status for any response, including
+ * non-2xx (check `ok`). Rejects only when no response arrives (timeout or
+ * network error). The fourth argument accepts either a timeout in milliseconds
+ * or an AbortSignal supplied by the caller.
+ */
 export async function sendTestWebhook(
   webhookUrl: string,
   contractId: string,
   network: Network = 'testnet',
-  timeoutMs = 10000
-): Promise<void> {
+  timeoutOrSignal: number | AbortSignal = 10000
+): Promise<TestWebhookResult> {
   if (!webhookUrl || !isValidUrl(webhookUrl)) {
     throw new Error('Invalid webhook URL')
   }
@@ -179,15 +336,19 @@ export async function sendTestWebhook(
     ...(signers && signers.length > 0 ? { signers } : {}),
   }
 
-  let signal: AbortSignal | undefined
+  // Callers pass their own AbortSignal; without one, fall back to a timeout
+  // derived from the numeric form of `timeoutOrSignal`.
   let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let requestSignal: AbortSignal | undefined =
+    timeoutOrSignal instanceof AbortSignal ? timeoutOrSignal : undefined
 
-  if (typeof timeoutOrSignal === 'number') {
+  if (!requestSignal) {
     const controller = new AbortController()
-    timeoutId = setTimeout(() => controller.abort(), timeoutOrSignal)
-    signal = controller.signal
+    const ms = typeof timeoutOrSignal === 'number' ? timeoutOrSignal : 10000
+    timeoutId = setTimeout(() => controller.abort(), ms)
+    requestSignal = controller.signal
   } else {
-    signal = timeoutOrSignal
+    requestSignal = timeoutOrSignal
   }
 
   try {
@@ -195,9 +356,19 @@ export async function sendTestWebhook(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal,
+      signal: requestSignal,
     })
-    return { status: res.status, ok: res.ok }
+    let bodyPreview = ''
+    try {
+      const text = await res.text()
+      bodyPreview = text.slice(0, 200)
+    } catch {
+      bodyPreview = ''
+    }
+    if (!res.ok) {
+      throw new Error(`Webhook returned ${res.status}`)
+    }
+    return { status: res.status, ok: res.ok, bodyPreview }
   } catch (error) {
     const err = error as { name?: string }
     if (err?.name === 'AbortError') {
@@ -208,5 +379,29 @@ export async function sendTestWebhook(
     if (timeoutId !== undefined) {
       clearTimeout(timeoutId)
     }
+  }
+}
+
+/** Result of reading response headers from the app's own origin (issue #846). */
+export type AppHeaderProbeResult =
+  | { ok: true; status: number; headers: Record<string, string> }
+  | { ok: false; message: string }
+
+/**
+ * Fetches the app's own page and returns its response headers with lowercase
+ * names. Used by the readiness panel to check security headers and CSP. The
+ * body is discarded.
+ */
+export async function probeAppHeaders(url: string): Promise<AppHeaderProbeResult> {
+  try {
+    const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+    const headers: Record<string, string> = {}
+    res.headers.forEach((value, name) => {
+      headers[name.toLowerCase()] = value
+    })
+    res.body?.cancel().catch(() => undefined)
+    return { ok: true, status: res.status, headers }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Probe failed' }
   }
 }

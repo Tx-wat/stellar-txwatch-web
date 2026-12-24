@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { getNetworkDetails } from '@stellar/freighter-api'
 import { AlertRule, Network, WatchedContract } from '@/types'
 import { isValidContractId, isValidUrl } from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
@@ -90,16 +91,15 @@ export function useNewContractForm() {
   }
 
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter) return
     try {
-      const walletNetwork = await window.freighter.getNetwork()
+      const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
         testnet: 'TESTNET',
         mainnet: 'PUBLIC',
         futurenet: 'FUTURENET',
       }
       const expectedNetwork = networkMap[selectedNetwork]
-      if (walletNetwork !== expectedNetwork) {
+      if (walletNetwork && walletNetwork !== expectedNetwork) {
         setNetworkWarning(
           `Your wallet is on ${walletNetwork}, but this contract is on ${selectedNetwork.toUpperCase()}`
         )
@@ -132,9 +132,11 @@ export function useNewContractForm() {
       rules,
       webhook_url: webhookUrl.trim(),
       created_at: Date.now(),
+      updated_at: Date.now(),
     }
     saveContract(contract)
     try {
+      // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route session draft marker through storage helper
       sessionStorage.setItem(STORAGE_KEYS.LAST_CREATED_CONTRACT, contract.id)
     } catch {
       // ignore storage errors
