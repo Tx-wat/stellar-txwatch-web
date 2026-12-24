@@ -118,17 +118,19 @@ export function formatRuleSummary(rule: AlertRule): string {
 export function exportRulesToToml(rules: AlertRule[]): string {
   if (rules.length === 0) return '# No rules configured\n'
 
+  const quote = (value: string) => `"${value.replace(/"/g, '\\"')}"`
+
   return rules
     .map((rule) => {
       const lines: string[] = ['[[rules]]', `type = "${rule.type}"`]
 
       if (rule.name) {
-        lines.push(`name = "${rule.name.replace(/"/g, '\\"')}"`)
+        lines.push(`name = ${quote(rule.name)}`)
       }
 
       if (rule.type === 'LargeTransfer') {
         if (rule.asset) {
-          lines.push(`asset = "${rule.asset}"`)
+          lines.push(`asset = ${quote(rule.asset)}`)
           if (rule.threshold != null) {
             lines.push(`threshold = ${rule.threshold}`)
           }
@@ -142,7 +144,7 @@ export function exportRulesToToml(rules: AlertRule[]): string {
       }
 
       if (rule.type === 'FunctionCalled' && rule.function_name) {
-        lines.push(`function_name = "${rule.function_name}"`)
+        lines.push(`function_name = ${quote(rule.function_name)}`)
       }
 
       if (rule.type === 'FunctionCallCount') {
@@ -155,8 +157,22 @@ export function exportRulesToToml(rules: AlertRule[]): string {
       }
 
       if (rule.type === 'AdminFunctionCalled' && rule.function_names?.length) {
-        const names = rule.function_names.map((n) => `"${n}"`).join(', ')
+        const names = rule.function_names.map(quote).join(', ')
         lines.push(`function_names = [${names}]`)
+      }
+
+      if (rule.type === 'HighFee' && rule.threshold_stroops != null) {
+        lines.push(`threshold_stroops = ${rule.threshold_stroops}`)
+      }
+
+      if (rule.type === 'SourceAccountMatch' && rule.source_account) {
+        lines.push(`source_account = ${quote(rule.source_account)}`)
+      }
+
+      if (rule.type === 'TimeWindow') {
+        if (rule.hours_utc?.length) lines.push(`hours_utc = [${rule.hours_utc.join(', ')}]`)
+        if (rule.weekdays?.length) lines.push(`weekdays = [${rule.weekdays.join(', ')}]`)
+        if (rule.wrap_rule) lines.push(`wrap_rule = ${quote(rule.wrap_rule)}`)
       }
 
       return lines.join('\n')
