@@ -18,6 +18,7 @@ export function useExplorerPreference(): ExplorerPreference {
 
   useEffect(() => {
     try {
+      // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route explorer preference through storage helper
       const stored = localStorage.getItem(`${STORAGE_KEYS.SETTINGS}${STORAGE_SUFFIX}`)
       if (isExplorerPreference(stored)) setExplorer(stored)
     } catch {

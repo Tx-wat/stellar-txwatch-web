@@ -44,6 +44,7 @@ Chosen option: **1. Freighter only**. Freighter is maintained by the Stellar Dev
 ### Confirmation
 
 - Code review: wallet access goes through `useFreighter` / `useWallet`. Components do not call `window.freighter` directly.
+- ESLint enforces this boundary via `no-restricted-properties` for `window.freighter` in `.eslintrc.json`, with allow-listed overrides only for sanctioned wallet adapter modules and tests.
 - The README "Browser & wallet requirements" section states Freighter as a requirement.
 
 ## Pros and Cons of the Options

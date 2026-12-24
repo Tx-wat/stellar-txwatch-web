@@ -19,6 +19,7 @@ function isStringArray(value: unknown): value is string[] {
 function readState(): StoredState {
   if (typeof window === 'undefined') return { ids: [], pinned: [] }
   try {
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route recent-viewed persistence through storage helper
     const raw = window.localStorage.getItem(KEY)
     if (!raw) return { ids: [], pinned: [] }
     const parsed: unknown = JSON.parse(raw)
@@ -43,6 +44,7 @@ function writeState(state: StoredState): void {
     // Keep the legacy bare-array shape when nothing is pinned so unmanaged
     // readers of the key continue to see the same payload.
     const payload = state.pinned.length > 0 ? { ids: state.ids, pinned: state.pinned } : state.ids
+    // eslint-disable-next-line no-restricted-properties -- TODO(ADR-0001): route recent-viewed persistence through storage helper
     window.localStorage.setItem(KEY, JSON.stringify(payload))
   } catch {
     // quota exceeded — skip silently

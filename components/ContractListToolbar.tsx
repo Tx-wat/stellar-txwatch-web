@@ -15,6 +15,7 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'label-desc', label: 'Label Z–A' },
   { value: 'rule-count-desc', label: 'Rule Count' },
   { value: 'last-alert', label: 'Last Alert' },
+  { value: 'severity-mix', label: 'Alert Severity' },
 ]
 
 export type ContractSearchScope = 'label' | 'contract-id' | 'notes'
@@ -24,6 +25,8 @@ const SEARCH_SCOPE_LABELS: Record<ContractSearchScope, string> = {
   'contract-id': 'Contract ID',
   notes: 'Notes',
 }
+
+export type DensityMode = 'comfortable' | 'compact'
 
 interface ContractListToolbarProps {
   search: string
@@ -37,6 +40,8 @@ interface ContractListToolbarProps {
   onViewModeChange: (viewMode: ViewMode) => void
   displayMode: DisplayMode
   onDisplayModeChange: (displayMode: DisplayMode) => void
+  density?: DensityMode
+  onDensityChange?: (density: DensityMode) => void
   hasAnyContracts: boolean
   resultCount: number
   allVisibleSelected: boolean
@@ -59,6 +64,8 @@ export default function ContractListToolbar({
   onViewModeChange,
   displayMode,
   onDisplayModeChange,
+  density = 'comfortable',
+  onDensityChange,
   hasAnyContracts,
   resultCount,
   allVisibleSelected,
@@ -241,6 +248,47 @@ export default function ContractListToolbar({
                 }`}
               >
                 By Network
+              </button>
+            </div>
+          )}
+
+          {hasAnyContracts && (
+            <Link
+              href="/contracts/compare"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              <span className="hidden sm:inline">Compare</span>
+            </Link>
+          )}
+
+          {hasAnyContracts && onDensityChange && (
+            <div
+              className="flex items-center rounded-lg bg-zinc-800 border border-zinc-700 p-0.5"
+              role="group"
+              aria-label="Table density"
+            >
+              <button
+                type="button"
+                aria-pressed={density === 'comfortable'}
+                onClick={() => onDensityChange('comfortable')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'comfortable' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Comfortable
+              </button>
+              <button
+                type="button"
+                aria-pressed={density === 'compact'}
+                onClick={() => onDensityChange('compact')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'compact' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Compact
               </button>
             </div>
           )}
