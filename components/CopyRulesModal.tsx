@@ -35,7 +35,7 @@ export default function CopyRulesModal({ sourceContractId, rules, onClose }: Cop
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
       <div role="dialog" aria-modal="true" aria-label="Copy rules" className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
-        <h3 className="text-lg font-semibold text-zinc-100">Copy Rules</h3>
+        <h2 className="text-lg font-semibold text-zinc-100">Copy Rules</h2>
         <p className="text-sm text-zinc-400">
           Copy {rules.length} {rules.length === 1 ? 'rule' : 'rules'} to another contract:
         </p>

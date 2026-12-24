@@ -673,6 +673,19 @@ export function computeLastAlertTimes(alerts: AlertPayload[]): Record<string, nu
   return times
 }
 
+/** Number of alerts per contract_id, computed in a single pass (#200). */
+export function computeAlertCounts(alerts: AlertPayload[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const alert of alerts) {
+    counts[alert.contract_id] = (counts[alert.contract_id] ?? 0) + 1
+  }
+  return counts
+}
+
+export function getAlertCounts(): Record<string, number> {
+  return computeAlertCounts(load(ALERTS_KEY, AlertPayloadSchema))
+}
+
 // Keyed on the raw stored string so the alerts array is only re-parsed when it changes
 let lastAlertTimesCache: { raw: string | null; times: Record<string, number> } | null = null
 

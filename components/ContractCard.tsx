@@ -6,6 +6,7 @@ import NetworkBadge from './NetworkBadge'
 import { truncateId } from '@/lib/stellar'
 import { formatDate as defaultFormatDate, formatRelativeTime } from '@/lib/format'
 import { useTimezone } from './TimezoneProvider'
+import { FOCUS_RING, HIT_AREA } from '@/lib/a11y'
 import { getTodayAlertCount, onAlertsChange } from '@/lib/storage'
 import { getDailyAlertCounts } from '@/lib/storage'
 import WebhookHealthBadge from './WebhookHealthBadge'
@@ -63,6 +64,8 @@ function ActivitySparkline({ contractId }: { contractId: string }) {
 interface ContractCardProps {
   contract: WatchedContract
   lastAlertTime?: number
+  /** Total alerts recorded for this contract, shown as a badge (#200). Zero renders muted. */
+  alertCount?: number
   highlight?: boolean
   missing?: boolean
   /** Current list search, used to emphasise matching label / contract ID text. */
@@ -99,6 +102,7 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 function ContractCard({
   contract,
   lastAlertTime,
+  alertCount: totalAlertCount = 0,
   highlight,
   missing,
   searchQuery = '',
@@ -209,7 +213,7 @@ function ContractCard({
                   e.stopPropagation()
                   setMenuOpen((prev: boolean) => !prev)
                 }}
-                className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
+                className={`p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors ${FOCUS_RING} ${HIT_AREA}`}
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01" />
@@ -269,6 +273,18 @@ function ContractCard({
             {contract.rules.length === 1 ? 'rule' : 'rules'} {isPaused ? 'paused' : 'active'}
           </span>
           <div className="flex items-center gap-3">
+            <span
+              data-testid="total-alert-badge"
+              title={`${totalAlertCount} alert${totalAlertCount === 1 ? '' : 's'} recorded`}
+              aria-label={`${totalAlertCount} alert${totalAlertCount === 1 ? '' : 's'} recorded`}
+              className={`inline-flex items-center rounded-full border px-2 py-0.5 font-medium ${
+                totalAlertCount > 0
+                  ? 'bg-indigo-500/15 border-indigo-500/20 text-indigo-300'
+                  : 'bg-zinc-800/60 border-zinc-700 text-zinc-500'
+              }`}
+            >
+              Alerts: {totalAlertCount}
+            </span>
             <ActivitySparkline contractId={contract.id} />
             {lastAlertTime ? (
               <span title={isoString(lastAlertTime)}>
@@ -291,7 +307,7 @@ function ContractCard({
             type="button"
             role="menuitem"
             onClick={handleCompare}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition-colors"
+            className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition-colors ${FOCUS_RING}`}
           >
             <svg className="w-3.5 h-3.5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />

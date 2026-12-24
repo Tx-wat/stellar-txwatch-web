@@ -278,4 +278,28 @@ describe('WebhookLog', () => {
     expect(screen.getByText('2 of 2 alerts')).toBeInTheDocument()
     expect(screen.queryByLabelText('Clear date filter')).not.toBeInTheDocument()
   })
+
+  it('only offers rule filters that match at least one alert (#199)', () => {
+    render(<WebhookLog alerts={[largeTransferAlert, failedAlert]} network="testnet" />)
+    expect(screen.getByRole('button', { name: 'LargeTransfer' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'TransactionFailed' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'FunctionCalled' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'HighFee' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All Rules' })).toBeInTheDocument()
+  })
+
+  it('shows relative time with the absolute time as a tooltip (#201)', () => {
+    const now = new Date('2024-01-15T14:00:00Z').getTime()
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
+    try {
+      render(<WebhookLog alerts={[largeTransferAlert]} network="testnet" />)
+      const time = screen.getByText('2 hours ago')
+      expect(time.tagName).toBe('TIME')
+      expect(time).toHaveAttribute('title', new Date(largeTransferAlert.timestamp).toLocaleString())
+      expect(time).toHaveAttribute('datetime', '2024-01-15T12:00:00.000Z')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

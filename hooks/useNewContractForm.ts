@@ -138,7 +138,8 @@ export function useNewContractForm() {
       isValidContractId(contractId.trim()) &&
       webhookUrl.trim().length > 0 &&
       isValidUrl(webhookUrl.trim()) &&
-      rules.length > 0
+      rules.length > 0 &&
+      isWalletConnected()
     )
   }
 

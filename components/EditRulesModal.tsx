@@ -86,7 +86,7 @@ export default function EditRulesModal({
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
         <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-lg w-full space-y-4 max-h-[90vh] overflow-y-auto">
-          <h3 className="text-lg font-semibold text-zinc-100">Edit Alert Rules</h3>
+          <h2 className="text-lg font-semibold text-zinc-100">Edit Alert Rules</h2>
           <RuleBuilder
             rules={rules}
             onChange={setRules}
@@ -126,7 +126,7 @@ export default function EditRulesModal({
       {showUnsavedWarning && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="text-lg font-semibold text-zinc-100">Discard Changes?</h3>
+            <h2 className="text-lg font-semibold text-zinc-100">Discard Changes?</h2>
             <p className="text-sm text-zinc-400">
               You have unsaved changes to your alert rules. Are you sure you want to discard them?
             </p>

@@ -1305,7 +1305,7 @@ function ContractDetailPage({ params }: { params: { id: string } }) {
       {showEditMetadata && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-lg w-full space-y-4">
-            <h3 className="text-lg font-semibold text-zinc-100">Edit Contract Details</h3>
+            <h2 className="text-lg font-semibold text-zinc-100">Edit Contract Details</h2>
             
             <div className="space-y-4">
               {/* Label field */}
@@ -1498,7 +1498,7 @@ function ContractDetailPage({ params }: { params: { id: string } }) {
       {showDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="text-lg font-semibold text-zinc-100">Delete Contract?</h3>
+            <h2 className="text-lg font-semibold text-zinc-100">Delete Contract?</h2>
             <div className="space-y-2 text-sm text-zinc-400">
               <p>
                 This will remove <span className="text-zinc-200 font-medium">{contract.label}</span>. You&apos;ll have a few seconds to undo.
