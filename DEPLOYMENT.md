@@ -78,6 +78,20 @@ docker run -p 3000:3000 \
 - Ensure the container has outbound access to Horizon and Soroban RPC endpoints.
 - Use a process manager (PM2, systemd) or Vercel for production hosting.
 
+## Production readiness checklist
+
+The **Settings** page includes a *Production Readiness* panel. It checks this deployment against the list below, using observed state rather than documentation alone:
+
+- required environment variables are valid
+- security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) are set on the app origin
+- a Content Security Policy is enforced or rolled out in report-only mode
+- Sentry error tracking is configured (`NEXT_PUBLIC_SENTRY_DSN`)
+- CI bundle size budgets pass (not verifiable in the app, so it shows a warning and links to CI)
+- browser storage is available
+- a backend URL has a stored API key
+
+Each item links to the file that owns it. The evaluation logic is in `lib/readiness.ts`.
+
 ## Environment variable checklist
 
 | Variable | Required | Default | Description |

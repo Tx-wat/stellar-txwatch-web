@@ -15,7 +15,18 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'label-desc', label: 'Label Z–A' },
   { value: 'rule-count-desc', label: 'Rule Count' },
   { value: 'last-alert', label: 'Last Alert' },
+  { value: 'severity-mix', label: 'Alert Severity' },
 ]
+
+export type ContractSearchScope = 'label' | 'contract-id' | 'notes'
+
+const SEARCH_SCOPE_LABELS: Record<ContractSearchScope, string> = {
+  label: 'Label',
+  'contract-id': 'Contract ID',
+  notes: 'Notes',
+}
+
+export type DensityMode = 'comfortable' | 'compact'
 
 interface ContractListToolbarProps {
   search: string
@@ -29,10 +40,16 @@ interface ContractListToolbarProps {
   onViewModeChange: (viewMode: ViewMode) => void
   displayMode: DisplayMode
   onDisplayModeChange: (displayMode: DisplayMode) => void
+  density?: DensityMode
+  onDensityChange?: (density: DensityMode) => void
   hasAnyContracts: boolean
   resultCount: number
   allVisibleSelected: boolean
   onToggleSelectAll: () => void
+  /** Which fields the current search matched against, used to render scope badges. */
+  activeSearchScopes?: ContractSearchScope[]
+  /** Whether the current search matched any contract notes. */
+  hasNoteMatches?: boolean
 }
 
 export default function ContractListToolbar({
@@ -47,11 +64,19 @@ export default function ContractListToolbar({
   onViewModeChange,
   displayMode,
   onDisplayModeChange,
+  density = 'comfortable',
+  onDensityChange,
   hasAnyContracts,
   resultCount,
   allVisibleSelected,
   onToggleSelectAll,
+  activeSearchScopes = [],
+  hasNoteMatches = false,
 }: ContractListToolbarProps) {
+  const scopesToShow = activeSearchScopes.filter(
+    (scope) => scope !== 'notes' || hasNoteMatches
+  )
+
   return (
     <>
       {/* Select all visible contracts (#658) */}
@@ -87,7 +112,7 @@ export default function ContractListToolbar({
               type="search"
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search by label or contract ID"
+              placeholder="Search by label, contract ID, or notes"
               className="w-full rounded-lg border border-zinc-700 bg-zinc-900 py-2 pl-10 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
             />
             {isSearchPending && (
@@ -116,6 +141,29 @@ export default function ContractListToolbar({
           )}
         </div>
       </div>
+
+      {search && scopesToShow.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          data-testid="contract-search-scope-badges"
+          aria-label="Search match sources"
+        >
+          <span className="text-xs text-zinc-500">Matched in:</span>
+          {scopesToShow.map((scope) => (
+            <span
+              key={scope}
+              data-testid={`search-scope-badge-${scope}`}
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                scope === 'notes'
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+              }`}
+            >
+              {SEARCH_SCOPE_LABELS[scope]}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-lg w-fit" role="group" aria-label="Filter by network">
@@ -200,6 +248,47 @@ export default function ContractListToolbar({
                 }`}
               >
                 By Network
+              </button>
+            </div>
+          )}
+
+          {hasAnyContracts && (
+            <Link
+              href="/contracts/compare"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-zinc-700 hover:border-zinc-500 text-sm font-medium text-zinc-300 hover:text-zinc-100 transition-colors"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              <span className="hidden sm:inline">Compare</span>
+            </Link>
+          )}
+
+          {hasAnyContracts && onDensityChange && (
+            <div
+              className="flex items-center rounded-lg bg-zinc-800 border border-zinc-700 p-0.5"
+              role="group"
+              aria-label="Table density"
+            >
+              <button
+                type="button"
+                aria-pressed={density === 'comfortable'}
+                onClick={() => onDensityChange('comfortable')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'comfortable' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Comfortable
+              </button>
+              <button
+                type="button"
+                aria-pressed={density === 'compact'}
+                onClick={() => onDensityChange('compact')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  density === 'compact' ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Compact
               </button>
             </div>
           )}

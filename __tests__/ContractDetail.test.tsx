@@ -146,3 +146,95 @@ describe('ContractDetail missing contract', () => {
     expect(mockNotFound).toHaveBeenCalled()
   })
 })
+
+describe('ContractDetail webhook health badge', () => {
+  const NOW = Date.UTC(2024, 0, 10, 12, 0, 0)
+  const HOUR = 60 * 60 * 1000
+
+  function contractWithWebhookTest(webhookTest?: {
+    status: 'ok' | 'failed'
+    testedAt: number
+  }) {
+    return {
+      id: 'CABC',
+      label: 'Test Contract',
+      contract_id: 'CABC',
+      network: 'testnet',
+      rules: [],
+      webhook_url: 'https://example.com/webhook',
+      created_at: Date.UTC(2024, 0, 1),
+      updated_at: Date.UTC(2024, 0, 1),
+      ...(webhookTest ? { webhook_test: webhookTest } : {}),
+    }
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(NOW))
+    const { getContract } = await import('@/lib/storage')
+    vi.mocked(getContract).mockReturnValue(contractWithWebhookTest() as never)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('renders the untested badge when no test outcome is stored', async () => {
+    const { getContract } = await import('@/lib/storage')
+    vi.mocked(getContract).mockReturnValue(contractWithWebhookTest() as never)
+
+    render(<ContractDetail params={{ id: 'CABC' }} />)
+
+    const badge = await screen.findByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-health', 'untested')
+    expect(badge).toHaveTextContent(/untested/i)
+  })
+
+  it('renders the ok-fresh badge for a recent successful test', async () => {
+    const { getContract } = await import('@/lib/storage')
+    vi.mocked(getContract).mockReturnValue(
+      contractWithWebhookTest({ status: 'ok', testedAt: NOW - HOUR }) as never,
+    )
+
+    render(<ContractDetail params={{ id: 'CABC' }} />)
+
+    const badge = await screen.findByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-health', 'ok-fresh')
+    expect(badge).toHaveAttribute('title', expect.stringMatching(/ok/i))
+  })
+
+  it('renders the ok-stale badge once a successful test ages past the threshold', async () => {
+    const { getContract } = await import('@/lib/storage')
+    vi.mocked(getContract).mockReturnValue(
+      contractWithWebhookTest({ status: 'ok', testedAt: NOW - 30 * 24 * HOUR }) as never,
+    )
+
+    render(<ContractDetail params={{ id: 'CABC' }} />)
+
+    const badge = await screen.findByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-health', 'ok-stale')
+  })
+
+  it('renders the last-failed badge for a failed test', async () => {
+    const { getContract } = await import('@/lib/storage')
+    vi.mocked(getContract).mockReturnValue(
+      contractWithWebhookTest({ status: 'failed', testedAt: NOW - HOUR }) as never,
+    )
+
+    render(<ContractDetail params={{ id: 'CABC' }} />)
+
+    const badge = await screen.findByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-health', 'last-failed')
+    expect(badge).toHaveAttribute('title', expect.stringMatching(/fail/i))
+  })
+
+  it('does not issue any network requests on render', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch')
+
+    render(<ContractDetail params={{ id: 'CABC' }} />)
+
+    await screen.findByTestId('webhook-health-badge')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})

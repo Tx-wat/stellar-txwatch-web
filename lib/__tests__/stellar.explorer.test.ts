@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   explorerTxUrl,
   explorerContractUrl,
+  explorerAccountUrl,
+  resolveExplorerLink,
   STELLAR_EXPERT_BASE,
   STELLARCHAIN_BASE,
   HORIZON_URLS,
@@ -110,5 +112,163 @@ describe('explorerContractUrl', () => {
     expect(explorerContractUrl('futurenet', 'CABC', 'horizon')).toBe(
       `${HORIZON_URLS.futurenet}/contracts/CABC`,
     )
+  })
+})
+
+describe('explorerAccountUrl', () => {
+  const account = 'G' + 'A'.repeat(55)
+
+  it('builds Stellar Expert URLs for every network', () => {
+    expect(explorerAccountUrl('mainnet', account, 'stellar-expert')).toBe(
+      `${STELLAR_EXPERT_BASE}/public/account/${account}`,
+    )
+    expect(explorerAccountUrl('testnet', account, 'stellar-expert')).toBe(
+      `${STELLAR_EXPERT_BASE}/testnet/account/${account}`,
+    )
+    expect(explorerAccountUrl('futurenet', account, 'stellar-expert')).toBe(
+      `${STELLAR_EXPERT_BASE}/futurenet/account/${account}`,
+    )
+  })
+
+  it('defaults to Stellar Expert when no explorer id is given', () => {
+    expect(explorerAccountUrl('mainnet', account)).toBe(
+      explorerAccountUrl('mainnet', account, 'stellar-expert'),
+    )
+  })
+
+  it('builds StellarChain URLs for every network', () => {
+    expect(explorerAccountUrl('mainnet', account, 'stellarchain')).toBe(
+      `${STELLARCHAIN_BASE}/public/account/${account}`,
+    )
+    expect(explorerAccountUrl('testnet', account, 'stellarchain')).toBe(
+      `${STELLARCHAIN_BASE}/testnet/account/${account}`,
+    )
+    expect(explorerAccountUrl('futurenet', account, 'stellarchain')).toBe(
+      `${STELLARCHAIN_BASE}/futurenet/account/${account}`,
+    )
+  })
+
+  it('builds Horizon JSON URLs for every network', () => {
+    expect(explorerAccountUrl('mainnet', account, 'horizon')).toBe(
+      `${HORIZON_URLS.mainnet}/accounts/${account}`,
+    )
+    expect(explorerAccountUrl('testnet', account, 'horizon')).toBe(
+      `${HORIZON_URLS.testnet}/accounts/${account}`,
+    )
+    expect(explorerAccountUrl('futurenet', account, 'horizon')).toBe(
+      `${HORIZON_URLS.futurenet}/accounts/${account}`,
+    )
+  })
+})
+
+describe('resolveExplorerLink fallback behaviour', () => {
+  const hash = 'b'.repeat(64)
+  const contractId = 'C' + 'B'.repeat(55)
+  const account = 'G' + 'B'.repeat(55)
+
+  it('prefers the preference-derived URL when the explorer supports the kind', () => {
+    const coreLink = `${STELLAR_EXPERT_BASE}/public/tx/${hash}`
+    expect(
+      resolveExplorerLink({
+        kind: 'tx',
+        network: 'mainnet',
+        id: hash,
+        explorer: 'stellarchain',
+        fallback: coreLink,
+      }),
+    ).toBe(`${STELLARCHAIN_BASE}/public/tx/${hash}`)
+  })
+
+  it('falls back to the core-provided link when the chosen explorer lacks support', () => {
+    const coreLink = `${STELLAR_EXPERT_BASE}/public/contract/${contractId}`
+    expect(
+      resolveExplorerLink({
+        kind: 'contract',
+        network: 'mainnet',
+        id: contractId,
+        explorer: 'horizon',
+        fallback: coreLink,
+      }),
+    ).toBe(coreLink)
+  })
+
+  it('falls back to the core-provided link for unsupported account lookups', () => {
+    const coreLink = `${STELLAR_EXPERT_BASE}/public/account/${account}`
+    expect(
+      resolveExplorerLink({
+        kind: 'account',
+        network: 'mainnet',
+        id: account,
+        explorer: 'horizon',
+        fallback: coreLink,
+      }),
+    ).toBe(coreLink)
+  })
+
+  it('returns the preference-derived URL when no fallback is provided', () => {
+    expect(
+      resolveExplorerLink({
+        kind: 'tx',
+        network: 'testnet',
+        id: hash,
+        explorer: 'horizon',
+      }),
+    ).toBe(`${HORIZON_URLS.testnet}/transactions/${hash}`)
+  })
+
+  it('returns undefined when neither a derived URL nor a fallback exists', () => {
+    expect(
+      resolveExplorerLink({
+        kind: 'contract',
+        network: 'testnet',
+        id: contractId,
+        explorer: 'horizon',
+      }),
+    ).toBeUndefined()
+  })
+})
+
+describe('preference changes re-render links without reload', () => {
+  const hash = 'c'.repeat(64)
+
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it('updates the rendered link when the stored explorer preference changes', async () => {
+    const store = new Map<string, string>()
+    const listeners = new Set<() => void>()
+
+    const readPreference = () => store.get('explorer') ?? 'stellar-expert'
+    const setPreference = (value: string) => {
+      store.set('explorer', value)
+      listeners.forEach((listener) => listener())
+    }
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+
+    const renderLink = () =>
+      resolveExplorerLink({
+        kind: 'tx',
+        network: 'mainnet',
+        id: hash,
+        explorer: readPreference(),
+      })
+
+    const renders: Array<string | undefined> = []
+    const rerender = () => renders.push(renderLink())
+    subscribe(rerender)
+
+    rerender()
+    setPreference('stellarchain')
+    setPreference('horizon')
+
+    expect(renders).toEqual([
+      `${STELLAR_EXPERT_BASE}/public/tx/${hash}`,
+      `${STELLARCHAIN_BASE}/public/tx/${hash}`,
+      `${HORIZON_URLS.mainnet}/transactions/${hash}`,
+    ])
   })
 })

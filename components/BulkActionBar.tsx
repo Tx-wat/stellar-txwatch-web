@@ -8,6 +8,7 @@ interface BulkActionBarProps {
   onClearSelection: () => void
   onDeleteSelected: () => void
   onExportSelected: () => void
+  onExportBundle?: () => void
 }
 
 export default function BulkActionBar({
@@ -16,6 +17,8 @@ export default function BulkActionBar({
   onToggleSelectAll,
   onClearSelection,
   onDeleteSelected,
+  onExportSelected,
+  onExportBundle,
 }: BulkActionBarProps) {
   const [confirming, setConfirming] = useState(false)
 
@@ -109,6 +112,15 @@ export default function BulkActionBar({
               >
                 Export selected
               </button>
+              {onExportBundle && (
+                <button
+                  type="button"
+                  onClick={onExportBundle}
+                  className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-200 hover:border-zinc-600"
+                >
+                  Export bundle
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setConfirming(true)}

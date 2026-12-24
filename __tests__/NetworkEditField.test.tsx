@@ -3,15 +3,18 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi } from 'vitest';
 import { NetworkEditField } from '../components/NetworkEditField';
 
-vi.mock('@/lib/api', () => ({
-  contractExistsOnNetwork: vi.fn(),
+vi.mock('@/lib/stellar', () => ({
+  verifyContractOnNetwork: vi.fn(),
 }));
-import { contractExistsOnNetwork } from '@/lib/api';
+import { verifyContractOnNetwork } from '@/lib/stellar';
 
 const noop = vi.fn();
 
 describe('NetworkEditField', () => {
-  beforeEach(() => noop.mockClear());
+  beforeEach(() => {
+    noop.mockClear();
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockReset();
+  });
 
   it('renders current network and Edit button', () => {
     render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} />);
@@ -50,6 +53,7 @@ describe('NetworkEditField', () => {
   });
 
   it('clicking Switch calls onNetworkChange with the new network', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
     render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} />);
     fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
@@ -58,17 +62,17 @@ describe('NetworkEditField', () => {
   });
 
   it('validates contract exists on new network before switching (issue #627)', async () => {
-    (contractExistsOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
     render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} contractId="CABC123" />);
     fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm switch to testnet/ }));
     await waitFor(() => expect(noop).toHaveBeenCalledWith('testnet'));
-    expect(contractExistsOnNetwork).toHaveBeenCalledWith('CABC123', 'testnet');
+    expect(verifyContractOnNetwork).toHaveBeenCalledWith('CABC123', 'testnet');
   });
 
   it('shows a warning and does not switch when contract is not found on new network', async () => {
-    (contractExistsOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: false });
     render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} contractId="CABC123" />);
     fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
@@ -76,6 +80,85 @@ describe('NetworkEditField', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     expect(screen.getByText(/Contract not found on testnet/)).toBeInTheDocument();
     expect(noop).not.toHaveBeenCalled();
+  });
+
+  it('blocks save with actionable messaging when verification fails', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('RPC unavailable'));
+    render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} contractId="CABC123" />);
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm switch to testnet/ }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.getByText(/could not be verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/retry/i)).toBeInTheDocument();
+    expect(noop).not.toHaveBeenCalled();
+  });
+
+  it('lists the consequence set in the confirmation dialog', () => {
+    render(<NetworkEditField currentNetwork="testnet" onNetworkChange={noop} contractId="CABC123" />);
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mainnet' } });
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent(/explorer links/i);
+    expect(dialog).toHaveTextContent(/network passphrase/i);
+    expect(dialog).toHaveTextContent(/alert history/i);
+  });
+
+  it('requires explicit confirmation for a mainnet target', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
+    render(<NetworkEditField currentNetwork="testnet" onNetworkChange={noop} contractId="CABC123" />);
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mainnet' } });
+    const confirmButton = screen.getByRole('button', { name: /Confirm switch to mainnet/ });
+    expect(confirmButton).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand/i }));
+    expect(confirmButton).toBeEnabled();
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(noop).toHaveBeenCalledWith('mainnet'));
+    expect(verifyContractOnNetwork).toHaveBeenCalledWith('CABC123', 'mainnet');
+  });
+
+  it('does not switch to mainnet without explicit confirmation', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
+    render(<NetworkEditField currentNetwork="testnet" onNetworkChange={noop} contractId="CABC123" />);
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'mainnet' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm switch to mainnet/ }));
+    expect(noop).not.toHaveBeenCalled();
+    expect(verifyContractOnNetwork).not.toHaveBeenCalled();
+  });
+
+  it('passes updated metadata timestamps on successful change', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
+    const onNetworkChange = vi.fn();
+    render(
+      <NetworkEditField
+        currentNetwork="mainnet"
+        onNetworkChange={onNetworkChange}
+        contractId="CABC123"
+        updatedAt="2024-01-01T00:00:00.000Z"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm switch to testnet/ }));
+    await waitFor(() => expect(onNetworkChange).toHaveBeenCalled());
+    const [network, metadata] = onNetworkChange.mock.calls[0];
+    expect(network).toBe('testnet');
+    expect(metadata.updatedAt).not.toBe('2024-01-01T00:00:00.000Z');
+    expect(new Date(metadata.updatedAt).getTime()).toBeGreaterThan(
+      new Date('2024-01-01T00:00:00.000Z').getTime(),
+    );
+    expect(metadata.previousNetwork).toBe('mainnet');
+  });
+
+  it('uses the shared verification helper from lib/stellar', async () => {
+    (verifyContractOnNetwork as ReturnType<typeof vi.fn>).mockResolvedValue({ exists: true });
+    render(<NetworkEditField currentNetwork="mainnet" onNetworkChange={noop} contractId="CABC123" />);
+    fireEvent.click(screen.getByRole('button', { name: /Edit network/ }));
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'testnet' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm switch to testnet/ }));
+    await waitFor(() => expect(verifyContractOnNetwork).toHaveBeenCalledTimes(1));
   });
 
   it('does not show Edit button when disabled', () => {

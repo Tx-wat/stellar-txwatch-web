@@ -5,7 +5,8 @@ export type SortField = 'timestamp' | 'delivery_status';
 
 export interface SortableEntry {
   timestamp: string | number;
-  delivery_status?: string;
+  delivery_status?: string | null;
+  transaction_hash?: string;
 }
 
 export interface UseSortedLogReturn<T extends SortableEntry> {
@@ -25,6 +26,28 @@ function toMillis(value: string | number): number {
   return typeof value === 'number' ? value : Date.parse(value);
 }
 
+function deliveryRank(status: string | null | undefined): number {
+  if (typeof status !== 'string') return UNKNOWN_RANK;
+  return DELIVERY_RANK[status.trim().toLowerCase()] ?? UNKNOWN_RANK;
+}
+
+function compareTimestamps(
+  a: SortableEntry,
+  b: SortableEntry,
+  timestampKey: string,
+  direction: SortDirection,
+): number {
+  const ta = toMillis(a[timestampKey] as string | number);
+  const tb = toMillis(b[timestampKey] as string | number);
+  if (isNaN(ta) || isNaN(tb)) return 0;
+  if (ta !== tb) return direction === 'desc' ? tb - ta : ta - tb;
+  // Identical timestamps: break ties on transaction_hash so the order is stable (#657)
+  const ha = String(a.transaction_hash ?? '');
+  const hb = String(b.transaction_hash ?? '');
+  const tie = ha < hb ? -1 : ha > hb ? 1 : 0;
+  return direction === 'desc' ? -tie : tie;
+}
+
 export function useSortedLog<T extends SortableEntry>(
   entries: T[],
   initialDir: SortDirection = 'desc',
@@ -36,19 +59,14 @@ export function useSortedLog<T extends SortableEntry>(
   const sortedEntries = useMemo(() => {
     return [...entries].sort((a, b) => {
       if (sortField === 'delivery_status') {
-        const ra = DELIVERY_RANK[a.delivery_status ?? ''] ?? UNKNOWN_RANK;
-        const rb = DELIVERY_RANK[b.delivery_status ?? ''] ?? UNKNOWN_RANK;
-        return sortDirection === 'asc' ? ra - rb : rb - ra;
+        const ra = deliveryRank(a.delivery_status);
+        const rb = deliveryRank(b.delivery_status);
+        if (ra !== rb) return sortDirection === 'asc' ? ra - rb : rb - ra;
+        // Same rank (including unknown-status legacy entries): fall back to timestamp
+        // ordering with transaction_hash tie-breaking so the result is deterministic.
+        return compareTimestamps(a, b, timestampKey, sortDirection);
       }
-      const ta = toMillis(a[timestampKey] as string | number);
-      const tb = toMillis(b[timestampKey] as string | number);
-      if (isNaN(ta) || isNaN(tb)) return 0;
-      if (ta !== tb) return sortDirection === 'desc' ? tb - ta : ta - tb;
-      // Identical timestamps: break ties on transaction_hash so the order is stable (#657)
-      const ha = String(a.transaction_hash ?? '');
-      const hb = String(b.transaction_hash ?? '');
-      const tie = ha < hb ? -1 : ha > hb ? 1 : 0;
-      return sortDirection === 'desc' ? -tie : tie;
+      return compareTimestamps(a, b, timestampKey, sortDirection);
     });
   }, [entries, sortDirection, sortField, timestampKey]);
 

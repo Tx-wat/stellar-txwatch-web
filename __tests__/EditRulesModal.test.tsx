@@ -15,6 +15,14 @@ describe('validateRule', () => {
     expect(validateRule(rule)).toBeNull();
   });
 
+  it('flags FunctionCallCount rules missing a name or a valid count', () => {
+    expect(validateRule({ type: 'FunctionCallCount', min_count: 3 } as AlertRule)).toBe('Function name is required');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint' } as AlertRule)).toBe('Enter a valid call count');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 0 } as AlertRule)).toBe('Minimum call count must be at least 1');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 1.5 } as AlertRule)).toBe('Minimum call count must be at least 1');
+    expect(validateRule({ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 } as AlertRule)).toBeNull();
+  });
+
   it('flags FunctionCalled rules missing a function name', () => {
     const rule = { type: 'FunctionCalled' } as AlertRule;
     expect(validateRule(rule)).toMatch(/function name/i);
