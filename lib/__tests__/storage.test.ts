@@ -14,6 +14,7 @@ import {
   migrateStorage,
   migrateToV2,
   getNetworkDistribution,
+  migrateStorage,
   pruneOldAlerts,
   restoreContract,
   saveAlert,
@@ -22,7 +23,6 @@ import {
 import { clearStorageErrorHandlers } from '../storageLogger'
 import { STORAGE_KEYS } from '../storageKeys'
 import { MAX_ALERTS_PER_CONTRACT } from '../constants'
-import { dumpStorageOnFailure } from './helpers/storageDiagnostics'
 import type { AlertPayload, Network, WatchedContract } from '@/types'
 
 type ContractWithExtras = WatchedContract & {
@@ -47,8 +47,6 @@ const ALERTS_KEY = STORAGE_KEYS.ALERTS
 const VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION
 
 const CONTRACT_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA7'
-
-const DIAGNOSTIC_KEYS = [CONTRACTS_KEY, ALERTS_KEY, VERSION_KEY]
 
 function makeContract(overrides: Partial<ContractWithExtras> = {}): WatchedContract {
   return {
@@ -94,10 +92,6 @@ const alert3 = makeAlert({ id: 'a3', contract_id: 'c1' })
 beforeEach(() => {
   localStorageMock.clear()
   clearStorageErrorHandlers()
-})
-
-afterEach((ctx) => {
-  dumpStorageOnFailure(ctx, DIAGNOSTIC_KEYS)
 })
 
 describe('saveContract / getContracts', () => {
@@ -459,30 +453,33 @@ describe('addAlert alias', () => {
   })
 })
 
+
 describe('migrateToV2 — runs only once', () => {
+  const VERSION_KEY = STORAGE_KEYS.STORAGE_VERSION;
+
   beforeEach(() => {
-    localStorageMock.clear()
-  })
+    localStorageMock.clear();
+  });
 
   it('runs migration when version is below 2 and sets version to 2', () => {
-    localStorageMock.setItem(VERSION_KEY, '0')
-    migrateToV2()
-    expect(localStorageMock.getItem(VERSION_KEY)).toBe('2')
-  })
+    localStorageMock.setItem(VERSION_KEY, '0');
+    migrateToV2();
+    expect(localStorageMock.getItem(VERSION_KEY)).toBe('2');
+  });
 
   it('runs migration exactly once when called twice with version < 2', () => {
-    localStorageMock.setItem(VERSION_KEY, '0')
+    localStorageMock.setItem(VERSION_KEY, '0');
     // First call runs the migration and sets version to 2
-    migrateToV2()
-    const versionAfterFirst = localStorageMock.getItem(VERSION_KEY)
-    expect(versionAfterFirst).toBe('2')
+    migrateToV2();
+    const versionAfterFirst = localStorageMock.getItem(VERSION_KEY);
+    expect(versionAfterFirst).toBe('2');
     // Second call is a no-op because version is now 2
-    migrateToV2()
-    expect(localStorageMock.getItem(VERSION_KEY)).toBe('2')
-  })
+    migrateToV2();
+    expect(localStorageMock.getItem(VERSION_KEY)).toBe('2');
+  });
 
   it('skips migration entirely when version is already 2', () => {
-    localStorageMock.setItem(VERSION_KEY, '2')
+    localStorageMock.setItem(VERSION_KEY, '2');
     // Storing a contract with a threshold_xlm rule that should stay unmigrated
     // If migration runs it would add asset/threshold fields; it should not.
     const contract = {
@@ -494,12 +491,12 @@ describe('migrateToV2 — runs only once', () => {
       webhook_url: '',
       created_at: 0,
       updated_at: 0,
-    }
-    localStorageMock.setItem(CONTRACTS_KEY, JSON.stringify([contract]))
-    migrateToV2()
-    const stored = JSON.parse(localStorageMock.getItem(CONTRACTS_KEY) ?? '[]')
+    };
+    localStorageMock.setItem(STORAGE_KEYS.CONTRACTS, JSON.stringify([contract]));
+    migrateToV2();
+    const stored = JSON.parse(localStorageMock.getItem(STORAGE_KEYS.CONTRACTS) ?? '[]');
     // Rules must remain unchanged — no asset or threshold field added
-    expect(stored[0].rules[0].asset).toBeUndefined()
-    expect(stored[0].rules[0].threshold).toBeUndefined()
-  })
-})
+    expect(stored[0].rules[0].asset).toBeUndefined();
+    expect(stored[0].rules[0].threshold).toBeUndefined();
+  });
+});

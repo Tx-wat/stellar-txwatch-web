@@ -28,13 +28,19 @@ function makeContract(overrides: Partial<WatchedContract> = {}): WatchedContract
   }
 }
 
+let mockAlertSequence = 0
+
 function makeAlert(overrides: Partial<AlertPayload> = {}): AlertPayload {
+  // Each call gets a distinct default transaction_hash so two "different" mock
+  // alerts for the same contract don't derive the same id (#748) and silently
+  // collapse into one upserted entry unless a test deliberately reuses a hash.
+  mockAlertSequence += 1
   return {
     label: 'Test',
     contract_id: 'CONTRACT_1',
     network: 'testnet',
     rule_triggered: 'AnyTransaction',
-    transaction_hash: 'abc123',
+    transaction_hash: `abc${mockAlertSequence}`,
     timestamp: Date.now(),
     horizon_link: 'https://horizon-testnet.stellar.org/transactions/abc123',
     ...overrides,

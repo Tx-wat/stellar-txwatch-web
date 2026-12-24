@@ -23,8 +23,8 @@ export default function BulkDeleteModal({ count, onConfirm, onClose }: BulkDelet
           Delete selected contracts?
         </h3>
         <p id="bulk-delete-description" className="text-sm text-zinc-400">
-          This will permanently remove {count} {count === 1 ? 'contract' : 'contracts'} and all of their
-          alert history. This action cannot be undone.
+          This will remove {count} {count === 1 ? 'contract' : 'contracts'} and all of their alert
+          history. You can undo the deletion for a few seconds afterwards.
         </p>
         <div className="flex gap-3">
           <button
