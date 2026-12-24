@@ -18,6 +18,14 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: 'severity-mix', label: 'Alert Severity' },
 ]
 
+export type ContractSearchScope = 'label' | 'contract-id' | 'notes'
+
+const SEARCH_SCOPE_LABELS: Record<ContractSearchScope, string> = {
+  label: 'Label',
+  'contract-id': 'Contract ID',
+  notes: 'Notes',
+}
+
 export type DensityMode = 'comfortable' | 'compact'
 
 interface ContractListToolbarProps {
@@ -38,6 +46,10 @@ interface ContractListToolbarProps {
   resultCount: number
   allVisibleSelected: boolean
   onToggleSelectAll: () => void
+  /** Which fields the current search matched against, used to render scope badges. */
+  activeSearchScopes?: ContractSearchScope[]
+  /** Whether the current search matched any contract notes. */
+  hasNoteMatches?: boolean
 }
 
 export default function ContractListToolbar({
@@ -58,7 +70,13 @@ export default function ContractListToolbar({
   resultCount,
   allVisibleSelected,
   onToggleSelectAll,
+  activeSearchScopes = [],
+  hasNoteMatches = false,
 }: ContractListToolbarProps) {
+  const scopesToShow = activeSearchScopes.filter(
+    (scope) => scope !== 'notes' || hasNoteMatches
+  )
+
   return (
     <>
       {/* Select all visible contracts (#658) */}
@@ -94,7 +112,7 @@ export default function ContractListToolbar({
               type="search"
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search by label or contract ID"
+              placeholder="Search by label, contract ID, or notes"
               className="w-full rounded-lg border border-zinc-700 bg-zinc-900 py-2 pl-10 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
             />
             {isSearchPending && (
@@ -123,6 +141,29 @@ export default function ContractListToolbar({
           )}
         </div>
       </div>
+
+      {search && scopesToShow.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          data-testid="contract-search-scope-badges"
+          aria-label="Search match sources"
+        >
+          <span className="text-xs text-zinc-500">Matched in:</span>
+          {scopesToShow.map((scope) => (
+            <span
+              key={scope}
+              data-testid={`search-scope-badge-${scope}`}
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                scope === 'notes'
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+              }`}
+            >
+              {SEARCH_SCOPE_LABELS[scope]}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-lg w-fit" role="group" aria-label="Filter by network">

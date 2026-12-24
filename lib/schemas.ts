@@ -95,5 +95,6 @@ export const AlertPayloadSchema = z
     delivery_status: z.enum(['delivered', 'retrying', 'failed']).optional(),
     delivery_retry_count: z.number().optional(),
     delivery_last_attempt: z.number().optional(),
+    delivery_latency_ms: z.number().optional(),
   })
   .passthrough()

@@ -137,24 +137,61 @@ export function contractListReducer(
   }
 }
 
-export function filterContracts(
+export type ContractSearchScope = 'label' | 'contract_id' | 'notes'
+
+export interface ContractSearchMatch {
+  contract: WatchedContract
+  /** Which fields matched the current query; empty when no query is active. */
+  scopes: ContractSearchScope[]
+}
+
+/** Collapse runs of whitespace so notes match regardless of formatting (#791). */
+export function normalizeSearchText(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+export function getContractSearchScopes(
+  contract: WatchedContract,
+  query: string
+): ContractSearchScope[] {
+  const normalizedQuery = normalizeSearchText(query)
+  if (!normalizedQuery) return []
+
+  const scopes: ContractSearchScope[] = []
+  if (normalizeSearchText(contract.label).includes(normalizedQuery)) scopes.push('label')
+  if (normalizeSearchText(contract.contract_id).includes(normalizedQuery)) scopes.push('contract_id')
+  // Whitespace-only notes normalize to '' and therefore never match (#791)
+  if (normalizeSearchText(contract.notes).includes(normalizedQuery)) scopes.push('notes')
+  return scopes
+}
+
+export function filterContractsWithScopes(
   contracts: WatchedContract[],
   networkFilters: Network[],
   search: string
-): WatchedContract[] {
+): ContractSearchMatch[] {
   const byNetwork =
     networkFilters.length === 0
       ? contracts
       : contracts.filter((contract) => networkFilters.includes(contract.network))
 
-  const query = search.trim().toLowerCase()
-  if (!query) return byNetwork
+  const query = normalizeSearchText(search)
+  if (!query) return byNetwork.map((contract) => ({ contract, scopes: [] }))
 
-  return byNetwork.filter(
-    (contract) =>
-      contract.label.toLowerCase().includes(query) ||
-      contract.contract_id.toLowerCase().includes(query)
-  )
+  const matches: ContractSearchMatch[] = []
+  for (const contract of byNetwork) {
+    const scopes = getContractSearchScopes(contract, query)
+    if (scopes.length > 0) matches.push({ contract, scopes })
+  }
+  return matches
+}
+
+export function filterContracts(
+  contracts: WatchedContract[],
+  networkFilters: Network[],
+  search: string
+): WatchedContract[] {
+  return filterContractsWithScopes(contracts, networkFilters, search).map((match) => match.contract)
 }
 
 /**
@@ -259,10 +296,18 @@ export function useContractListState(
     return () => clearTimeout(timer)
   }, [state.search])
 
-  const filtered = useMemo(
-    () => filterContracts(contracts, state.networkFilter, debouncedSearch),
-    [contracts, state.networkFilter, debouncedSearch]
+  const matches = useMemo(
+    () => filterContractsWithScopes(contracts, state.networkFilters, debouncedSearch),
+    [contracts, state.networkFilters, debouncedSearch]
   )
+  const filtered = useMemo(() => matches.map((match) => match.contract), [matches])
+  const searchScopes = useMemo(() => {
+    const scopes: Record<string, ContractSearchScope[]> = {}
+    for (const match of matches) {
+      if (match.scopes.length > 0) scopes[match.contract.id] = match.scopes
+    }
+    return scopes
+  }, [matches])
   const sorted = useMemo(
     () => sortContractList(filtered, state.sortBy, lastAlertTimes, severityMix),
     [filtered, state.sortBy, lastAlertTimes, severityMix]
@@ -332,6 +377,7 @@ export function useContractListState(
   return {
     ...state,
     filtered,
+    searchScopes,
     sorted,
     paginated,
     grouped,

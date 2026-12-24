@@ -140,6 +140,76 @@ export interface WatchedContract {
 
 export type DeliveryStatus = 'delivered' | 'retrying' | 'failed'
 
+/** Delivery status as rendered in the UI: core-reported statuses plus an
+ *  explicit `unknown` fallback for legacy alerts that predate delivery fields. */
+export type DeliveryStatusDisplay = DeliveryStatus | 'unknown'
+
+/** Normalized delivery-lifecycle metadata for an alert, safe to render.
+ *  Fields are `undefined` when the core engine did not report them. */
+export interface AlertDeliveryInfo {
+  /** Status to render; `unknown` when the payload carries no delivery_status. */
+  status: DeliveryStatusDisplay
+  /** Number of retry attempts, if reported. */
+  retry_count?: number
+  /** Timestamp (ms) of the last delivery attempt, if reported. */
+  last_attempt?: number
+  /** Delivery latency in milliseconds, if reported. */
+  latency_ms?: number
+  /** True when the payload predates delivery-lifecycle fields entirely. */
+  is_legacy: boolean
+}
+
+/** Alert payload that is known to carry delivery-lifecycle fields. */
+export type AlertPayloadWithDelivery = AlertPayload & {
+  delivery_status: DeliveryStatus
+}
+
+/** Type guard: true when the payload carries a recognized delivery status. */
+export function hasDeliveryStatus(
+  payload: Pick<AlertPayload, 'delivery_status'> | null | undefined,
+): payload is AlertPayloadWithDelivery {
+  const status = payload?.delivery_status
+  return status === 'delivered' || status === 'retrying' || status === 'failed'
+}
+
+/** Type guard: true when the payload has no delivery-lifecycle fields at all
+ *  (legacy alert stored before these fields existed). */
+export function isLegacyAlertPayload(
+  payload: Pick<
+    AlertPayload,
+    'delivery_status' | 'delivery_retry_count' | 'delivery_last_attempt' | 'delivery_ms'
+  > | null | undefined,
+): boolean {
+  if (!payload) return true
+  return (
+    payload.delivery_status === undefined &&
+    payload.delivery_retry_count === undefined &&
+    payload.delivery_last_attempt === undefined &&
+    payload.delivery_ms === undefined
+  )
+}
+
+/** Normalize delivery-lifecycle fields from a payload for rendering.
+ *  Never throws; missing fields become `undefined` and status falls back to
+ *  `unknown` so feed rows render an explicit state instead of blank values. */
+export function getAlertDeliveryInfo(
+  payload: Pick<
+    AlertPayload,
+    'delivery_status' | 'delivery_retry_count' | 'delivery_last_attempt' | 'delivery_ms'
+  > | null | undefined,
+): AlertDeliveryInfo {
+  const status: DeliveryStatusDisplay = hasDeliveryStatus(payload)
+    ? payload.delivery_status
+    : 'unknown'
+  return {
+    status,
+    retry_count: payload?.delivery_retry_count,
+    last_attempt: payload?.delivery_last_attempt,
+    latency_ms: payload?.delivery_ms,
+    is_legacy: isLegacyAlertPayload(payload),
+  }
+}
+
 export interface AlertPayload {
   /** Stable identity derived from the core idempotency key
    *  ({contract_id}:{transaction_hash}:{rule_type}). Always present on alerts
@@ -175,6 +245,8 @@ export interface AlertPayload {
   /** Webhook delivery latency in milliseconds (time from transaction to delivery).
    *  Absent for older alerts stored before this field existed, or for mock data. */
   delivery_ms?: number
+  /** Alias for `delivery_ms` used by normalized payloads from the core engine. */
+  delivery_latency_ms?: number
 }
 
 declare global {

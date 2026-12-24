@@ -892,6 +892,97 @@ export function onContractsChange(callback: () => void): () => void {
   return onStorageKeyChange(CONTRACTS_KEY, callback)
 }
 
+// ── Recently Viewed (pins + clear-all) ────────────────────────────────────────
+
+const RECENTLY_VIEWED_KEY = STORAGE_KEYS.RECENTLY_VIEWED
+const MAX_PINNED_RECENT = 50
+
+const RecentEntrySchema = z.object({
+  id: z.string(),
+  viewedAt: z.number(),
+})
+
+type RecentEntry = z.infer<typeof RecentEntrySchema>
+
+/**
+ * Reads the raw recently-viewed payload. Entries that do not match the
+ * expected shape are left untouched so unmanaged data is never dropped.
+ */
+function readRecentlyViewedRaw(): { entries: unknown[]; pins: string[] } {
+  const storage = getStorage()
+  if (!storage) return { entries: [], pins: [] }
+  const raw = storage.getItem(RECENTLY_VIEWED_KEY)
+  if (!raw) return { entries: [], pins: [] }
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed)) {
+      return { entries: parsed, pins: [] }
+    }
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { entries?: unknown; pins?: unknown }
+      const entries = Array.isArray(obj.entries) ? obj.entries : []
+      const pins = Array.isArray(obj.pins)
+        ? obj.pins.filter((p): p is string => typeof p === 'string')
+        : []
+      return { entries, pins }
+    }
+  } catch {
+    // Corrupt payload: treat as empty rather than throwing on read.
+  }
+  return { entries: [], pins: [] }
+}
+
+function writeRecentlyViewed(entries: unknown[], pins: string[]): void {
+  const storage = getStorage()
+  if (!storage) return
+  const boundedPins = Array.from(new Set(pins)).slice(0, MAX_PINNED_RECENT)
+  storage.setItem(
+    RECENTLY_VIEWED_KEY,
+    JSON.stringify({ entries, pins: boundedPins })
+  )
+  notify(RECENTLY_VIEWED_KEY)
+}
+
+export function getRecentlyViewedPins(): string[] {
+  return readRecentlyViewedRaw().pins
+}
+
+export function setRecentlyViewedPins(pins: string[]): void {
+  const { entries } = readRecentlyViewedRaw()
+  writeRecentlyViewed(entries, pins)
+}
+
+export function pinRecentlyViewed(id: string): void {
+  const { entries, pins } = readRecentlyViewedRaw()
+  if (pins.includes(id)) return
+  writeRecentlyViewed(entries, [id, ...pins])
+}
+
+export function unpinRecentlyViewed(id: string): void {
+  const { entries, pins } = readRecentlyViewedRaw()
+  if (!pins.includes(id)) return
+  writeRecentlyViewed(entries, pins.filter((p) => p !== id))
+}
+
+/**
+ * Removes non-pinned recents while retaining pinned entries. Entries that do
+ * not match the managed shape are preserved verbatim.
+ */
+export function clearRecentlyViewed(): void {
+  const { entries, pins } = readRecentlyViewedRaw()
+  const pinSet = new Set(pins)
+  const retained = entries.filter((entry) => {
+    const result = RecentEntrySchema.safeParse(entry)
+    if (!result.success) return true
+    return pinSet.has(result.data.id)
+  })
+  writeRecentlyViewed(retained, pins)
+}
+
+export function onRecentlyViewedChange(callback: () => void): () => void {
+  return onStorageKeyChange(RECENTLY_VIEWED_KEY, callback)
+}
+
 /**
  * API key management for txwatch-core backend authentication.
  * Credentials can use persistent localStorage or tab-scoped sessionStorage.

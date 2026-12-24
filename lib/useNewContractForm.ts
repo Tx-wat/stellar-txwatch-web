@@ -17,6 +17,85 @@ interface FormErrors {
   network?: string
 }
 
+export interface RuleSummary {
+  rule: AlertRule
+  index: number
+  duplicateOf: number | null
+  warning: string | null
+}
+
+export interface ReviewedContractRecord {
+  label: string
+  contract_id: string
+  network: Network
+  webhook_url: string
+  rules: AlertRule[]
+  maskedWebhookUrl: string
+  walletConnected: boolean
+  networkWarning: string | null
+  webhookTest: {
+    status: 'idle' | 'sending' | 'ok' | 'error'
+    statusCode: number | null
+    error: string | null
+    bodyPreview: string | null
+  }
+}
+
+export interface ReviewSummary {
+  record: ReviewedContractRecord
+  ruleSummaries: RuleSummary[]
+  duplicateWarnings: string[]
+  blockingErrors: FormErrors
+  canAdvance: boolean
+}
+
+function maskWebhookUrl(url: string): string {
+  const trimmed = url.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    const hasQueryOrCreds = !!parsed.username || !!parsed.password || !!parsed.search
+    if (!hasQueryOrCreds) return trimmed
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}?***`
+  } catch {
+    return trimmed
+  }
+}
+
+function ruleSignature(rule: AlertRule): string {
+  return JSON.stringify([
+    rule.type,
+    rule.threshold ?? null,
+    rule.window_seconds ?? null,
+    rule.enabled ?? true,
+  ])
+}
+
+export function summarizeRules(rules: AlertRule[]): {
+  ruleSummaries: RuleSummary[]
+  duplicateWarnings: string[]
+} {
+  const seen = new Map<string, number>()
+  const ruleSummaries: RuleSummary[] = rules.map((rule, index) => {
+    const sig = ruleSignature(rule)
+    const firstIndex = seen.get(sig)
+    if (firstIndex === undefined) {
+      seen.set(sig, index)
+      return { rule, index, duplicateOf: null, warning: null }
+    }
+    return {
+      rule,
+      index,
+      duplicateOf: firstIndex,
+      warning: `Rule ${index + 1} duplicates rule ${firstIndex + 1}`,
+    }
+  })
+  const duplicateWarnings = ruleSummaries
+    .filter((s) => s.warning !== null)
+    .map((s) => s.warning as string)
+  return { ruleSummaries, duplicateWarnings }
+}
+
 export function useNewContractForm() {
   const router = useRouter()
   const {
@@ -91,6 +170,43 @@ export function useNewContractForm() {
     return isConnected && !!publicKey
   }
 
+  function buildReviewedRecord(): ReviewedContractRecord {
+    return {
+      label: label.trim(),
+      contract_id: contractId.trim(),
+      network,
+      webhook_url: webhookUrl.trim(),
+      rules: rules.map((r) => ({ ...r })),
+      maskedWebhookUrl: maskWebhookUrl(webhookUrl),
+      walletConnected: isWalletConnected(),
+      networkWarning,
+      webhookTest: {
+        status: testStatus,
+        statusCode: testStatusCode,
+        error: testError,
+        bodyPreview: testBodyPreview,
+      },
+    }
+  }
+
+  function buildReviewSummary(): ReviewSummary {
+    const blockingErrors = validate()
+    if (!isConnected) {
+      blockingErrors.wallet = 'Connect your Freighter wallet to save contracts'
+    }
+    if (networkWarning) {
+      blockingErrors.network = networkWarning
+    }
+    const { ruleSummaries, duplicateWarnings } = summarizeRules(rules)
+    return {
+      record: buildReviewedRecord(),
+      ruleSummaries,
+      duplicateWarnings,
+      blockingErrors,
+      canAdvance: Object.keys(blockingErrors).length === 0,
+    }
+  }
+
   async function checkNetworkMismatch(selectedNetwork: Network) {
     try {
       const { network: walletNetwork } = await getNetworkDetails()
@@ -116,7 +232,7 @@ export function useNewContractForm() {
     }
   }
 
-  async function handleSave() {
+  async function handleSave(reviewed?: ReviewedContractRecord) {
     const e = validate()
     if (Object.keys(e).length > 0) {
       setErrors(e)
@@ -128,16 +244,23 @@ export function useNewContractForm() {
       return
     }
 
+    if (networkWarning) {
+      setErrors({ network: networkWarning })
+      return
+    }
+
     setSaving(true)
+    const source = reviewed ?? buildReviewedRecord()
+    const now = Date.now()
     const contract: WatchedContract = {
       id: crypto.randomUUID(),
-      label: label.trim(),
-      contract_id: contractId.trim(),
-      network,
-      rules,
-      webhook_url: webhookUrl.trim(),
-      created_at: Date.now(),
-      updated_at: Date.now(),
+      label: source.label,
+      contract_id: source.contract_id,
+      network: source.network,
+      rules: source.rules.map((r) => ({ ...r })),
+      webhook_url: source.webhook_url,
+      created_at: now,
+      updated_at: now,
     }
     saveContract(contract)
     try {
@@ -224,7 +347,13 @@ export function useNewContractForm() {
     isFormValid,
     isWalletConnected,
     checkNetworkMismatch,
+    buildReviewedRecord,
+    buildReviewSummary,
     handleSave,
     handleTestWebhook,
   }
+}
+
+export function summarizeRulesForReview(rules: AlertRule[]) {
+  return summarizeRules(rules)
 }
