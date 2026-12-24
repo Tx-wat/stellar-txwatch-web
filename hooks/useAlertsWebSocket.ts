@@ -3,9 +3,28 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useStorageAdapter } from '@/lib/StorageContext'
 import type { AlertPayload } from '@/types'
+import { playAlertSound, normalizeSoundPreset, clampVolume, DEFAULT_SOUND_PRESET, DEFAULT_SOUND_VOLUME } from '@/lib/alertSounds'
 
 /** WebSocket close codes that indicate an auth rejection. Never retry these. */
 const AUTH_CLOSE_CODES = [4001, 4003]
+
+export interface NotificationEventToggles {
+  alertFired: boolean
+  deliveryFailed: boolean
+}
+
+export function shouldNotifyForPayload(
+  payload: AlertPayload,
+  pushEnabled: boolean | undefined,
+  events?: NotificationEventToggles,
+): boolean {
+  if (!pushEnabled) return false
+  // If no explicit per-event config is provided, preserve legacy behavior (notify on all).
+  if (!events) return true
+  const isDeliveryFailed = payload.delivery_status === 'failed'
+  if (isDeliveryFailed) return !!events.deliveryFailed
+  return !!events.alertFired
+}
 
 /**
  * Connects to the txwatch-core WebSocket endpoint and dispatches incoming
@@ -18,8 +37,20 @@ const AUTH_CLOSE_CODES = [4001, 4003]
  *
  * @param soundEnabled - Play a short Web Audio tone on each new alert.
  * @param pushEnabled  - Fire a browser push notification on each new alert.
+ * @param notificationEvents - Per-event opt-ins gating browser notifications.
  */
-export function useAlertsWebSocket(enabled: boolean, soundEnabled?: boolean, pushEnabled?: boolean) {
+export interface SoundOptions {
+  preset?: string
+  volume?: number
+}
+
+export function useAlertsWebSocket(
+  enabled: boolean,
+  soundEnabled?: boolean,
+  pushEnabled?: boolean,
+  notificationEvents?: NotificationEventToggles,
+  soundOptions?: SoundOptions,
+) {
   const adapter = useStorageAdapter()
   const wsUrl =
     typeof process !== 'undefined' && process.env.NEXT_PUBLIC_ALERTS_WS_URL
@@ -53,47 +84,31 @@ export function useAlertsWebSocket(enabled: boolean, soundEnabled?: boolean, pus
           adapter.addAlert(payload)
 
           if (soundEnabled) {
-            try {
-              const ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
-              const oscillator = ctx.createOscillator()
-              const gain = ctx.createGain()
-              oscillator.connect(gain)
-              gain.connect(ctx.destination)
-              oscillator.type = 'sine'
-              oscillator.frequency.setValueAtTime(880, ctx.currentTime)
-              gain.gain.setValueAtTime(0.1, ctx.currentTime)
-              gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4)
-              oscillator.start(ctx.currentTime)
-              oscillator.stop(ctx.currentTime + 0.4)
-              oscillator.onended = () => ctx.close()
-            } catch {
-              // Browser autoplay policy or AudioContext not available — ignore silently.
-            }
+            void playAlertSound({
+              preset: normalizeSoundPreset(soundOptions?.preset ?? DEFAULT_SOUND_PRESET),
+              volume: clampVolume(soundOptions?.volume ?? DEFAULT_SOUND_VOLUME),
+            })
           }
 
-          if (pushEnabled && 'Notification' in window) {
-            if (Notification.permission === 'default') {
-              Notification.requestPermission().then((perm) => {
-                if (perm === 'granted') {
-                  try {
-                    new Notification(`Alert: ${payload.label}`, {
-                      body: `Rule: ${payload.rule_triggered}`,
-                      tag: payload.transaction_hash,
-                    })
-                  } catch {
-                    // Notification failed
-                  }
-                }
-              })
-            } else if (Notification.permission === 'granted') {
+          const notify = shouldNotifyForPayload(payload, pushEnabled, notificationEvents)
+          if (notify && typeof window !== 'undefined' && 'Notification' in window) {
+            const title = payload.delivery_status === 'failed'
+              ? `Delivery failed: ${payload.label}`
+              : `Alert: ${payload.label}`
+            const body = payload.delivery_status === 'failed'
+              ? `Webhook delivery failed for ${payload.rule_triggered}`
+              : `Rule: ${payload.rule_triggered}`
+            const show = () => {
               try {
-                new Notification(`Alert: ${payload.label}`, {
-                  body: `Rule: ${payload.rule_triggered}`,
-                  tag: payload.transaction_hash,
-                })
+                new Notification(title, { body, tag: payload.transaction_hash })
               } catch {
                 // Notification failed
               }
+            }
+            if (Notification.permission === 'granted') {
+              show()
+            } else if (Notification.permission === 'default') {
+              // Permission should be requested from Settings; do not prompt unexpectedly.
             }
           }
         }
@@ -127,7 +142,7 @@ export function useAlertsWebSocket(enabled: boolean, soundEnabled?: boolean, pus
       }
       ws.close()
     }
-  }, [enabled, wsUrl, adapter, soundEnabled, pushEnabled])
+  }, [enabled, wsUrl, adapter, soundEnabled, pushEnabled, notificationEvents?.alertFired, notificationEvents?.deliveryFailed, soundOptions?.preset, soundOptions?.volume])
 
   useEffect(() => {
     const unsub = connect()

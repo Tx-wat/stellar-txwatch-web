@@ -1,95 +1,65 @@
 'use client'
 
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { AlertPayload } from '@/types'
 import { useStorageAdapter } from '@/lib/StorageContext'
-import { onAlertsChange } from '@/lib/storage'
+import { StorageAdapter } from '@/lib/storageAdapter'
 
-export type AlertsLiveState = 'live' | 'paused'
-
-export interface UseAlertsOptions {
-  /** When true, storage changes are buffered instead of applied to rendered rows. */
-  paused?: boolean
+function subscribeToAlerts(adapter: StorageAdapter, callback: () => void): () => void {
+  return adapter.subscribe((change) => {
+    if (change === 'alerts') callback()
+  })
 }
 
-export function useAlerts(contractId: string | undefined, options: UseAlertsOptions = {}) {
-  const { paused = false } = options
+export function useAlerts(contractId: string | undefined) {
   const adapter = useStorageAdapter()
-  const [alerts, setAlerts] = useState<AlertPayload[]>([])
-  const [pendingCount, setPendingCount] = useState(0)
-  const pausedRef = useRef(paused)
-  pausedRef.current = paused
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const alerts = useMemo(
+    () => (contractId ? allAlerts.filter((a) => a.contract_id === contractId) : []),
+    [allAlerts, contractId]
+  )
 
-  const refresh = useCallback(async () => {
-    setAlerts(contractId ? await adapter.getAlerts(contractId) : [])
-    setPendingCount(0)
-  }, [adapter, contractId])
+  const add = useCallback(
+    async (alert: AlertPayload): Promise<void> => {
+      await adapter.addAlert(alert)
+    },
+    [adapter]
+  )
 
-  useEffect(() => {
-    refresh()
-    return adapter.subscribe((change) => {
-      if (change !== 'alerts') return
-      if (pausedRef.current) {
-        // Ingestion continues into storage; only the rendered rows are frozen.
-        setPendingCount((n) => n + 1)
-        return
-      }
-      refresh()
-    })
-  }, [adapter, refresh])
+  // No-op: alerts are always current via useSyncExternalStore. Kept so
+  // existing callers that invoke refresh() after a mutation keep working.
+  const refresh = useCallback(async () => {}, [])
 
-  // Resuming applies any buffered changes so the rendered rows catch up.
-  useEffect(() => {
-    if (!paused) refresh()
-  }, [paused, refresh])
-
-  const applyPending = useCallback(async () => {
-    await refresh()
-  }, [refresh])
-
-  async function add(alert: AlertPayload): Promise<void> {
-    await adapter.addAlert(alert)
-    await refresh()
-  }
-
-  const liveState: AlertsLiveState = paused ? 'paused' : 'live'
-
-  return { alerts, add, refresh, pendingCount, applyPending, liveState }
+  return { alerts, add, refresh }
 }
 
 export function useTodayAlertCount() {
   const adapter = useStorageAdapter()
-  const [count, setCount] = useState(0)
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  useEffect(() => {
-    const refresh = async () => setCount(await adapter.getTodayAlertCount())
-    refresh()
-    const unsubAdapter = adapter.subscribe((change) => {
-      if (change === 'alerts') refresh()
-    })
-    const unsubStorage = onAlertsChange(refresh)
-    return () => {
-      unsubAdapter()
-      unsubStorage()
-    }
-  }, [adapter])
-
-  return count
+  return useMemo(() => {
+    const start = new Date().setHours(0, 0, 0, 0)
+    return allAlerts.filter((a) => a.timestamp >= start).length
+  }, [allAlerts])
 }
 
 /**
- * Timestamp of the most recent alert for each contract, keyed by contract_id.
- * Computed in one pass and only recomputed when alerts change.
+ * All stored alerts across every contract. Used by range-scoped dashboard
+ * selectors (lib/alertSelectors.ts) which filter/aggregate client-side.
  */
-export function useLastAlertTimes() {
+export function useAllAlerts() {
   const adapter = useStorageAdapter()
-  const [times, setTimes] = useState<Record<string, number>>({})
+  const [alerts, setAlerts] = useState<AlertPayload[]>([])
 
   useEffect(() => {
     let cancelled = false
     const refresh = async () => {
-      const next = await adapter.getLastAlertTimes()
-      if (!cancelled) setTimes(next)
+      const next = await adapter.getAllAlerts()
+      if (!cancelled) setAlerts(next)
     }
     refresh()
     const unsubscribe = adapter.subscribe((change) => {
@@ -101,89 +71,27 @@ export function useLastAlertTimes() {
     }
   }, [adapter])
 
-  return times
-}
-
-export interface AlertsFeedLiveControls {
-  /** True when the user has scrolled away from the live edge of the feed. */
-  detached: boolean
-  /** Number of new entries buffered while detached or paused. */
-  pendingCount: number
-  /** Live/paused indicator state, mirroring HeaderSyncStatus conventions. */
-  liveState: AlertsLiveState
-  /** Apply buffered entries and return to the live edge, preserving reading position. */
-  jumpToLatest: () => void
-  /** Toggle pause/resume of rendered-row updates (ingestion is unaffected). */
-  togglePaused: () => void
-}
-
-export interface UseAlertsFeedLiveOptions {
-  paused?: boolean
-  /** Distance in px from the bottom of the scroll container treated as "at live edge". */
-  threshold?: number
+  return alerts
 }
 
 /**
- * Scroll anchoring + live-update controls for the alerts feed.
- * Tracks whether the user is scrolled away from the live edge, buffers new
- * entries behind a jump-to-latest affordance, and exposes a pause/resume
- * control that gates rendered-row updates while storage ingestion continues.
+ * Timestamp of the most recent alert for each contract, keyed by contract_id.
+ * Computed in one pass and only recomputed when alerts change.
  */
-export function useAlertsFeedLive(
-  containerRef: React.RefObject<HTMLElement | null>,
-  pendingCount: number,
-  options: UseAlertsFeedLiveOptions = {},
-): AlertsFeedLiveControls {
-  const { paused = false, threshold = 48 } = options
-  const [detached, setDetached] = useState(false)
-  const [buffered, setBuffered] = useState(0)
-  const lastPendingRef = useRef(pendingCount)
+export function useLastAlertTimes() {
+  const adapter = useStorageAdapter()
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const onScroll = () => {
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-      setDetached(distanceFromBottom > threshold)
+  return useMemo(() => {
+    const times: Record<string, number> = {}
+    for (const alert of allAlerts) {
+      const current = times[alert.contract_id]
+      if (current === undefined || alert.timestamp > current) {
+        times[alert.contract_id] = alert.timestamp
+      }
     }
-    onScroll()
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [containerRef, threshold])
-
-  // Buffer incoming entries while detached or paused; clear once back at the live edge.
-  useEffect(() => {
-    const delta = pendingCount - lastPendingRef.current
-    lastPendingRef.current = pendingCount
-    if (delta <= 0) return
-    if (detached || paused) {
-      setBuffered((n) => n + delta)
-    } else {
-      setBuffered(0)
-    }
-  }, [pendingCount, detached, paused])
-
-  const jumpToLatest = useCallback(() => {
-    const el = containerRef.current
-    if (el) {
-      // Preserve reading position by anchoring to the bottom after applying.
-      el.scrollTop = el.scrollHeight
-    }
-    setDetached(false)
-    setBuffered(0)
-  }, [containerRef])
-
-  const togglePaused = useCallback(() => {
-    // Pause state is owned by the caller; this is a convenience no-op hook point.
-  }, [])
-
-  const liveState: AlertsLiveState = paused ? 'paused' : 'live'
-
-  return {
-    detached,
-    pendingCount: buffered,
-    liveState,
-    jumpToLatest,
-    togglePaused,
-  }
+    return times
+  }, [allAlerts])
 }

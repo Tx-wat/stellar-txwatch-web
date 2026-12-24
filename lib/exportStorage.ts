@@ -1,4 +1,7 @@
+import { z } from 'zod'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
+import { getStorage } from '@/lib/storage'
+import { MAX_NOTES_LENGTH } from '@/lib/constants'
 
 /** The snapshot file format version. Increment when the schema changes. */
 const SNAPSHOT_VERSION = 1 as const
@@ -29,7 +32,6 @@ export interface ContractExportSnapshot {
   contracts: StoredContractExport[]
 }
 
-const MAX_NOTES_LENGTH = 1000
 
 function normalizeNotes(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -51,11 +53,12 @@ function normalizeContract(contract: StoredContractExport): StoredContractExport
 
 function readContractsFromStorage(storageKey: string): StoredContractExport[] {
   try {
-    const raw = localStorage.getItem(storageKey)
+    const storage = getStorage()
+    const raw = storage?.getItem(storageKey)
     if (!raw) return []
     return JSON.parse(raw) as StoredContractExport[]
   } catch {
-    console.warn(`[exportStorage] Could not read key "${storageKey}" from localStorage`)
+    console.warn(`[exportStorage] Could not read key "${storageKey}" from storage`)
     return []
   }
 }
@@ -311,14 +314,16 @@ export function buildSnapshotReconciliationReport(
 }
 
 /**
- * Restore a snapshot by writing all contracts back to localStorage.
+ * Restore a snapshot by writing all contracts back to local storage.
  * Overwrites any existing contracts data.
  */
 export function restoreContractSnapshot(
   snapshot: ContractExportSnapshot,
   storageKey: string = STORAGE_KEYS.CONTRACTS,
 ): void {
-  localStorage.setItem(storageKey, JSON.stringify(snapshot.contracts))
+  const storage = getStorage()
+  if (!storage) throw new Error('Storage is not available')
+  storage.setItem(storageKey, JSON.stringify(snapshot.contracts))
 }
 
 /** Encrypted export envelope — the file format produced when a password is supplied. */
@@ -433,4 +438,207 @@ export async function decryptContractSnapshot(
   }
   const plaintext = new TextDecoder().decode(plaintextBuf);
   return parseContractSnapshot(plaintext);
+}
+
+
+/** Share-bundle format (no secrets). */
+export const BUNDLE_VERSION = 1 as const
+
+export interface ShareBundleContract {
+  id: string
+  label: string
+  contract_id: string
+  network: string
+  rules: unknown[]
+  webhook_url?: string
+  created_at?: number
+  updated_at?: number
+  enabled?: boolean
+  group?: string
+  notes?: string
+  [key: string]: unknown
+}
+
+export interface ShareBundleSettings {
+  explorer?: string
+  soundNotification?: boolean
+  [key: string]: unknown
+}
+
+export interface ShareBundle {
+  kind: 'txwatch-share-bundle'
+  version: typeof BUNDLE_VERSION
+  exportedAt: string
+  contracts: ShareBundleContract[]
+  settings: ShareBundleSettings
+}
+
+export interface BundleImportRow {
+  id: string
+  label: string
+  status: 'imported' | 'skipped-existing' | 'invalid'
+  reason?: string
+}
+
+export interface BundleImportReport {
+  imported: number
+  skipped: number
+  invalid: number
+  rows: BundleImportRow[]
+}
+
+const ShareBundleContractSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  contract_id: z.string().min(1),
+  network: z.enum(['mainnet', 'testnet', 'futurenet']),
+  rules: z.array(z.unknown()),
+  webhook_url: z.string().optional(),
+  created_at: z.number().optional(),
+  updated_at: z.number().optional(),
+  enabled: z.boolean().optional(),
+  group: z.string().optional(),
+  notes: z.string().optional(),
+}).passthrough()
+
+const ShareBundleSchema = z.object({
+  kind: z.literal('txwatch-share-bundle'),
+  version: z.literal(BUNDLE_VERSION),
+  exportedAt: z.string().optional(),
+  contracts: z.array(ShareBundleContractSchema),
+  settings: z.object({
+    explorer: z.string().optional(),
+    soundNotification: z.boolean().optional(),
+  }).passthrough().default({}),
+})
+
+function readSettingsFromStorage(): ShareBundleSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    // Non-secret allowlist
+    const out: ShareBundleSettings = {}
+    if (typeof parsed.explorer === 'string') out.explorer = parsed.explorer
+    if (typeof parsed.soundNotification === 'boolean') out.soundNotification = parsed.soundNotification
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function stripSecrets(contract: StoredContractExport): ShareBundleContract {
+  const { webhook_secret: _secret, ...rest } = contract as StoredContractExport & { webhook_secret?: string }
+  // Keep only non-secret, portable fields
+  const out: ShareBundleContract = {
+    id: String(rest.id),
+    label: String(rest.label),
+    contract_id: String(rest.contract_id ?? rest.address ?? ''),
+    network: String(rest.network),
+    rules: Array.isArray(rest.rules) ? rest.rules : [],
+  }
+  if (typeof rest.webhook_url === 'string') out.webhook_url = rest.webhook_url
+  if (typeof rest.created_at === 'number') out.created_at = rest.created_at
+  if (typeof rest.updated_at === 'number') out.updated_at = rest.updated_at
+  if (typeof rest.enabled === 'boolean') out.enabled = rest.enabled
+  if (typeof rest.group === 'string') out.group = rest.group
+  const notes = normalizeNotes(rest.notes)
+  if (notes) out.notes = notes
+  return out
+}
+
+/** Build a share bundle for selected contracts, excluding secrets. */
+export function buildShareBundle(
+  ids: string[],
+  storageKey: string = STORAGE_KEYS.CONTRACTS,
+): ShareBundle {
+  const wanted = new Set(ids)
+  const contracts = readContractsFromStorage(storageKey)
+    .filter((contract) => wanted.has(contract.id))
+    .map(stripSecrets)
+  return {
+    kind: 'txwatch-share-bundle',
+    version: BUNDLE_VERSION,
+    exportedAt: new Date().toISOString(),
+    contracts,
+    settings: readSettingsFromStorage(),
+  }
+}
+
+export function exportShareBundleAsBlob(ids: string[], storageKey?: string): Blob {
+  return new Blob([JSON.stringify(buildShareBundle(ids, storageKey), null, 2)], {
+    type: 'application/json',
+  })
+}
+
+export function parseShareBundle(json: string): ShareBundle {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    throw new Error('Invalid JSON: cannot parse share bundle')
+  }
+  const result = ShareBundleSchema.safeParse(parsed)
+  if (!result.success) {
+    throw new Error('Invalid share bundle: schema validation failed')
+  }
+  // Ensure secrets are never carried through even if present in input
+  return {
+    ...result.data,
+    contracts: result.data.contracts.map((c) => stripSecrets(c as unknown as StoredContractExport)),
+  } as ShareBundle
+}
+
+/**
+ * Import a share bundle into localStorage. Skips contracts whose id already exists.
+ * Returns a reconciliation report.
+ */
+export function importShareBundle(
+  bundle: ShareBundle,
+  storageKey: string = STORAGE_KEYS.CONTRACTS,
+): BundleImportReport {
+  const existing = readContractsFromStorage(storageKey)
+  const existingIds = new Set(existing.map((c) => c.id))
+  const rows: BundleImportRow[] = []
+  const toAdd: StoredContractExport[] = []
+
+  for (const contract of bundle.contracts) {
+    if (!contract.id || !contract.contract_id || !contract.network) {
+      rows.push({ id: contract.id ?? '', label: contract.label ?? '', status: 'invalid', reason: 'missing required fields' })
+      continue
+    }
+    if (existingIds.has(contract.id)) {
+      rows.push({ id: contract.id, label: contract.label, status: 'skipped-existing', reason: 'contract id already exists' })
+      continue
+    }
+    // Store without secrets; webhook_secret intentionally omitted
+    toAdd.push(stripSecrets(contract as unknown as StoredContractExport) as unknown as StoredContractExport)
+    existingIds.add(contract.id)
+    rows.push({ id: contract.id, label: contract.label, status: 'imported' })
+  }
+
+  if (toAdd.length > 0) {
+    localStorage.setItem(storageKey, JSON.stringify([...existing, ...toAdd]))
+  }
+
+  // Apply non-secret settings (do not overwrite with empty object)
+  if (bundle.settings && Object.keys(bundle.settings).length > 0) {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS)
+      const current = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+      const next = { ...current }
+      if (typeof bundle.settings.explorer === 'string') next.explorer = bundle.settings.explorer
+      if (typeof bundle.settings.soundNotification === 'boolean') next.soundNotification = bundle.settings.soundNotification
+      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(next))
+    } catch {
+      // ignore settings merge errors
+    }
+  }
+
+  return {
+    imported: rows.filter((r) => r.status === 'imported').length,
+    skipped: rows.filter((r) => r.status === 'skipped-existing').length,
+    invalid: rows.filter((r) => r.status === 'invalid').length,
+    rows,
+  }
 }

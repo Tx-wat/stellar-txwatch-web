@@ -45,11 +45,53 @@ A log of all webhook deliveries and alert events for a registered contract. Show
 **Delivery History**
 A record of webhook POST attempts to the registered endpoint, including HTTP status codes, response times, and retry attempts.
 
-**Contract Expiry Banner**
-A warning banner shown on a registered contract when its instance live-until ledger sequence (`instanceLiveUntilLedgerSeq`) is known, indicating the contract's storage may be archived once that ledger is passed. The banner displays the remaining-ledger estimate (the difference between the current ledger and the instance live-until ledger) and offers two actions: a **view-contract link** that navigates to the contract detail page (where TTL context and history live), and a **copy-snippet button** that copies a ready-to-run renewal snippet to the clipboard. Contracts without expiry data do not show the banner.
+## Rules & Alert Taxonomy
 
-**Renewal Snippet**
-The command/API call template copied from the contract expiry banner to help operators prepare a TTL renewal outside the dashboard. The snippet contains two placeholders that are resolved before copying: `{{contractId}}` (replaced with the registered contract's Contract ID) and `{{network}}` (replaced with the network the contract is registered on, e.g. `mainnet`, `testnet`, or `futurenet`). It also includes the remaining-ledger estimate already computed for the banner, and never contains secret material such as signing keys or API tokens.
+**Rule Type (`rule_type`)**
+The kind of condition an alert rule checks, such as `AnyTransaction`, `LargeTransfer`, `FunctionCalled`, `AdminFunctionCalled`, `TransactionFailed`, `HighFee`, `SorobanInvocation`, `InsufficientFunds`, `SourceAccountMatch`, or `TimeWindow`. The canonical list is `AlertRuleTypeSchema` in `lib/schemas.ts`, which must stay in sync with the Rust `AlertRule` struct in stellar-txwatch-core.
+
+**Rule Triggered (`rule_triggered`)**
+The rule type recorded on an alert after it fires. Stored on each alert payload and rendered as the rule badge in alert history. It holds the same value as the rule type that matched.
+
+**Rule Name (`rule_name`)**
+An optional, user-supplied label (up to 60 characters) for a rule. The core engine echoes it back on alert payloads. It is shown in tooltips as a prefix and does not change the rule type.
+
+**Rule Template**
+A saved set of rule settings that can be reused when creating rules for other contracts. Stored locally in the browser.
+
+## Delivery Lifecycle
+
+**Delivery Status (`delivery_status`)**
+The current state of a webhook delivery for an alert: `delivered` (the endpoint accepted the POST), `retrying` (a delivery attempt failed and another will be made), or `failed` (no further attempts will be made).
+
+**Retry Count (`delivery_retry_count`)**
+How many times delivery of an alert has been retried after the first attempt.
+
+**Suppression**
+When a rule matches but no alert is created or delivered. Suppression is a decision made by the core engine, not by this dashboard. Dashboard copy should describe a suppressed match in the same terms the engine uses for its reason labels.
+
+**Cooldown**
+A minimum wait between alerts for the same contract. The dashboard reads the most recent alert time per contract (`getLastAlertTimes` in `lib/storage.ts`) to show when a contract last alerted.
+
+**Idempotency Key**
+An identifier that lets the receiving side recognise a repeated delivery of the same event and ignore it. Defined by the core engine; see the stellar-txwatch-core documentation.
+
+**Batched Envelope**
+A single delivery payload that carries more than one alert. Batching is defined by the core engine; the dashboard displays each alert in it individually.
+
+**Cursor**
+A position marker used to page through alerts or ledger data, so that the next request resumes where the last one stopped. Cursor semantics are described in the shared runbooks of the Stellar TxWatch projects.
+
+## Storage & Network
+
+**Storage Adapter**
+The persistence interface in `lib/storageAdapter.ts` that pages and components use to read and write contracts and alerts. Methods are async so a backend-backed implementation can replace the browser implementation. An in-memory implementation is also provided in `lib/inMemoryStorageAdapter.ts`.
+
+**Storage Version**
+A number stored with the local data that records its schema version. The current version is set by `CURRENT_STORAGE_VERSION` in `lib/storage.ts`. When the stored version is older, migrations run in order (for example `migrateToV2`, `migrateToV3`) before the data is read.
+
+**Encrypted Export Envelope**
+The JSON wrapper produced when a data export is protected with a password. It holds the salt, IV, and ciphertext needed to decrypt the export. See `lib/exportStorage.ts`.
 
 ## Development Terms
 
