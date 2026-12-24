@@ -1,8 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { AlertRule } from '@/types'
-import RuleBuilder from '@/components/RuleBuilder'
+
+const RuleBuilder = dynamic(() => import('@/components/RuleBuilder'), {
+  ssr: false,
+  loading: () => <div className="h-48 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
+})
 
 interface EditRulesModalProps {
   initialRules: AlertRule[]
@@ -27,6 +32,17 @@ export function validateRule(rule: AlertRule): string | null {
     case 'AdminFunctionCalled':
       if (!rule.function_names || rule.function_names.length === 0) {
         return 'At least one function name is required'
+      }
+      return null
+    case 'FunctionCallCount':
+      if (!rule.function_name || rule.function_name.trim() === '') {
+        return 'Function name is required'
+      }
+      if (rule.min_count === undefined || rule.min_count === null || isNaN(rule.min_count)) {
+        return 'Enter a valid call count'
+      }
+      if (rule.min_count < 1 || !Number.isInteger(rule.min_count)) {
+        return 'Minimum call count must be at least 1'
       }
       return null
     case 'AnyTransaction':
@@ -70,7 +86,7 @@ export default function EditRulesModal({
     <>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
         <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-lg w-full space-y-4 max-h-[90vh] overflow-y-auto">
-          <h3 className="text-lg font-semibold text-zinc-100">Edit Alert Rules</h3>
+          <h2 className="text-lg font-semibold text-zinc-100">Edit Alert Rules</h2>
           <RuleBuilder
             rules={rules}
             onChange={setRules}
@@ -110,7 +126,7 @@ export default function EditRulesModal({
       {showUnsavedWarning && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="text-lg font-semibold text-zinc-100">Discard Changes?</h3>
+            <h2 className="text-lg font-semibold text-zinc-100">Discard Changes?</h2>
             <p className="text-sm text-zinc-400">
               You have unsaved changes to your alert rules. Are you sure you want to discard them?
             </p>

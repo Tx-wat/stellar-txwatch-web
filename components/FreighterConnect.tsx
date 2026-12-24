@@ -1,7 +1,28 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useWalletConnection } from '@/hooks/useWalletConnection'
+import { useCallback, useEffect, useState } from 'react'
+import { Networks } from '@stellar/stellar-sdk'
+import { getNetworkDetails, requestAccess } from '@stellar/freighter-api'
+import { STORAGE_KEYS } from '@/lib/storageKeys'
+import {
+  classifyFreighterError,
+  useFreighterStatus,
+} from '@/hooks/useFreighterStatus'
+import type { FreighterErrorState } from '@/types/wallet'
+
+const KNOWN_PASSPHRASES: string[] = [Networks.PUBLIC, Networks.TESTNET, Networks.FUTURENET]
+
+function displayError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (/lock/i.test(message)) return 'Wallet is locked'
+  if (/not installed|not available/i.test(message)) {
+    return 'Freighter not installed - install the extension and reload'
+  }
+  if (/denied|not allowed|permission/i.test(message)) {
+    return 'Connection rejected / not allowed'
+  }
+  return 'Connection rejected'
+}
 
 interface FreighterConnectProps {
   className?: string
@@ -15,46 +36,86 @@ export default function FreighterConnect({
   className = '',
   pollIntervalMs,
 }: FreighterConnectProps) {
-  const {
-    publicKey,
-    isConnected,
-    isNetworkMismatch,
-    connecting,
-    error,
-    connect,
-    disconnect,
-  } = useWalletConnection(pollIntervalMs)
-  // A missing extension is only worth an alert once the user has tried to connect.
-  const [attempted, setAttempted] = useState(false)
-  const notifiedKey = useRef<string | null>(null)
+  const { status, publicKey, refresh } = useFreighterStatus(pollIntervalMs)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [dismissed, setDismissed] = useState(false)
+  const [customNetwork, setCustomNetwork] = useState(false)
 
-  const connectedKey = isConnected ? publicKey : null
-
-  const notify = useCallback(
-    (key: string) => {
-      if (notifiedKey.current === key) return
-      notifiedKey.current = key
-      onConnect?.(key)
-    },
-    [onConnect]
-  )
+  const connectedKey = dismissed ? null : publicKey
+  const isLocked = !dismissed && status === 'locked'
 
   useEffect(() => {
-    if (connectedKey) notify(connectedKey)
-    else notifiedKey.current = null
-  }, [connectedKey, notify])
+    if (connectedKey) onConnect?.(connectedKey)
+  }, [connectedKey, onConnect])
 
-  async function handleConnect() {
-    setAttempted(true)
-    const result = await connect()
-    if (result.ok) {
-      notify(result.publicKey)
-    } else if (result.error.code === 'extension-missing') {
-      window.open('https://www.freighter.app/', '_blank')
+  // Keep the network warning in sync with the wallet reported by Freighter.
+  useEffect(() => {
+    if (!connectedKey) return
+    let cancelled = false
+
+    async function checkNetwork() {
+      let passphrase: string | undefined
+      try {
+        const injected = window.freighter
+        const details = injected?.getNetworkDetails
+          ? await injected.getNetworkDetails()
+          : await getNetworkDetails()
+        passphrase = details?.networkPassphrase
+      } catch {
+        // Network detection is best-effort; a missing API is not a mismatch.
+      }
+      if (!cancelled) {
+        setCustomNetwork(Boolean(passphrase && !KNOWN_PASSPHRASES.includes(passphrase)))
+      }
+    }
+
+    void checkNetwork()
+    return () => {
+      cancelled = true
+    }
+  }, [connectedKey])
+
+  const connect = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    setDismissed(false)
+
+    try {
+      const injected = window.freighter
+      const key = injected ? await injected.getPublicKey() : await requestAccess()
+      if (!key) throw new Error('Connection rejected')
+
+      window.__freighterPublicKey = key
+      try {
+        localStorage.setItem(STORAGE_KEYS.FREIGHTER_PUBLIC_KEY, key)
+      } catch {
+        // Non-fatal: the in-memory key is enough for this session.
+      }
+      onConnect?.(key)
+      await refresh()
+    } catch (err) {
+      setError(displayError(err))
+      if (classifyFreighterError(err) === 'unavailable') {
+        window.open('https://www.freighter.app/', '_blank')
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [onConnect, refresh])
+
+  function disconnect() {
+    setDismissed(true)
+    setError(null)
+    window.__freighterPublicKey = null
+    try {
+      localStorage.removeItem(STORAGE_KEYS.FREIGHTER_PUBLIC_KEY)
+    } catch {
+      // Ignore storage failures.
     }
   }
 
-  const visibleError = error && (error.code !== 'extension-missing' || attempted) ? error : null
+  const statusMessage = error ?? (isLocked ? 'Wallet is locked' : null)
 
   if (connectedKey) {
     return (
@@ -63,7 +124,7 @@ export default function FreighterConnect({
         <span className="text-sm text-zinc-300 font-mono">
           {connectedKey.slice(0, 4)}…{connectedKey.slice(-4)}
         </span>
-        {isNetworkMismatch && (
+        {customNetwork && (
           <span className="text-xs text-amber-400" role="status">
             Wallet is on a custom network
           </span>
@@ -83,11 +144,11 @@ export default function FreighterConnect({
     <div className={className}>
       <button
         type="button"
-        onClick={handleConnect}
-        disabled={connecting}
+        onClick={connect}
+        disabled={loading}
         className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-medium text-white transition-colors"
       >
-        {connecting ? (
+        {loading ? (
           <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
@@ -104,10 +165,10 @@ export default function FreighterConnect({
         )}
         Connect Freighter
       </button>
-      {visibleError && (
+      {statusMessage && (
         <p className="mt-2 text-xs text-red-400" role="alert">
-          {visibleError.message}
-          {visibleError.code === 'extension-missing' && (
+          {statusMessage}
+          {statusMessage.startsWith('Freighter not installed') && (
             <>
               {' '}
               <a

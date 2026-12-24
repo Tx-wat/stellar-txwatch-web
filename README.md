@@ -138,6 +138,10 @@ The dashboard follows a standard Next.js App Router structure:
 - **Freighter wallet** — stores user identity and network selection
 - **Backend API** (`lib/api.ts`) — optional txwatch-core integration for webhook delivery logs
 
+### Live alert ingestion (SSE decision)
+
+When connected to a running `stellar-txwatch-core`, live alert ingestion is decided as **SSE (Server-Sent Events)** with header-based API-key auth configured in Settings (see [ADR-0003](docs/adr/0003-live-alert-ingestion.md)). Live ingestion is best-effort: if the stream is unavailable, unauthorized, or disconnected, the dashboard falls back to stored alert history from local storage and does not clear existing history. The current `hooks/useAlertsWebSocket.ts` path is a legacy/superseded transport and should not be extended for new protocol work.
+
 ### Stellar integration boundaries
 
 The app integrates with Stellar at three points:

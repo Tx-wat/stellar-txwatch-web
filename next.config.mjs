@@ -1,15 +1,3 @@
-import bundleAnalyzer from '@next/bundle-analyzer'
-import { createJiti } from 'jiti'
-
-// Validate environment variables before building; lib/env.ts throws with a
-// readable list of problems if any value is invalid.
-const jiti = createJiti(import.meta.url)
-const { env } = await jiti.import('./lib/env.ts')
-
-const withBundleAnalyzer = bundleAnalyzer({
-  enabled: env.ANALYZE,
-})
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   async headers() {
@@ -31,4 +19,11 @@ const nextConfig = {
   },
 }
 
-export default withBundleAnalyzer(nextConfig)
+// Config load only needs the framework. Env validation runs in `prebuild`
+// (scripts/validate-env.mjs), and the bundle analyzer is imported only when
+// ANALYZE=true, so a production install without dev tooling can still build.
+export default async function config() {
+  if (process.env.ANALYZE !== 'true') return nextConfig
+  const { default: bundleAnalyzer } = await import('@next/bundle-analyzer')
+  return bundleAnalyzer({ enabled: true })(nextConfig)
+}

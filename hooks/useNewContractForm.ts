@@ -1,12 +1,12 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
+import { getNetworkDetails } from '@stellar/freighter-api'
 import { AlertRule, Network, WatchedContract } from '@/types'
 import { isValidContractId, isValidUrl } from '@/lib/stellar'
 import { saveContract, getContracts } from '@/lib/storage'
 import { sendTestWebhook } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
-import { useWalletConnection } from '@/hooks/useWalletConnection'
-import { walletGateMessage } from '@/lib/walletErrors'
+import { useFreighterConnection } from '@/hooks/useFreighterConnection'
 
 interface FormErrors {
   label?: string
@@ -17,13 +17,66 @@ interface FormErrors {
   network?: string
 }
 
+export type ReviewStep = 'details' | 'rules' | 'review'
+
+export interface RuleSummaryRow {
+  index: number
+  id: string
+  type: AlertRule['type']
+  description: string
+  parameters: Record<string, unknown>
+  duplicateOf: number | null
+}
+
+export interface ReviewRecord {
+  id: string
+  label: string
+  contract_id: string
+  network: Network
+  webhook_url: string
+  webhook_masked: string
+  webhook_valid: boolean
+  webhook_test: {
+    status: 'idle' | 'sending' | 'ok' | 'error'
+    statusCode: number | null
+    error: string | null
+  }
+  network_verified: boolean
+  network_warning: string | null
+  wallet_connected: boolean
+  wallet_public_key: string | null
+  rules: RuleSummaryRow[]
+  duplicate_warnings: { index: number; duplicateOf: number; message: string }[]
+  created_at: number
+  updated_at: number
+}
+
+function maskWebhookUrl(url: string): string {
+  const trimmed = url.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    const path = parsed.pathname.length > 1 ? `${parsed.pathname.slice(0, 8)}…` : ''
+    return `${parsed.protocol}//${parsed.host}${path}`
+  } catch {
+    return trimmed.length > 12 ? `${trimmed.slice(0, 12)}…` : trimmed
+  }
+}
+
+function ruleSignature(rule: AlertRule): string {
+  const params = Object.keys(rule.parameters ?? {})
+    .sort()
+    .map((key) => `${key}=${JSON.stringify((rule.parameters as Record<string, unknown>)[key])}`)
+    .join('&')
+  return `${rule.type}|${params}`
+}
+
 export function useNewContractForm() {
   const router = useRouter()
   const {
     isConnected,
     publicKey,
-    error: walletError,
-  } = useWalletConnection()
+  } = useFreighterConnection()
 
   const [label, setLabel] = useState('')
   const [contractId, setContractId] = useState('')
@@ -41,6 +94,8 @@ export function useNewContractForm() {
     { message: string; type: 'success' | 'error' } | null
   >(null)
   const [networkWarning, setNetworkWarning] = useState<string | null>(null)
+  const [step, setStep] = useState<ReviewStep>('details')
+  const [reviewedRecord, setReviewedRecord] = useState<ReviewRecord | null>(null)
   const testAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => () => testAbortRef.current?.abort(), [])
@@ -83,7 +138,8 @@ export function useNewContractForm() {
       isValidContractId(contractId.trim()) &&
       webhookUrl.trim().length > 0 &&
       isValidUrl(webhookUrl.trim()) &&
-      rules.length > 0
+      rules.length > 0 &&
+      isWalletConnected()
     )
   }
 
@@ -91,17 +147,109 @@ export function useNewContractForm() {
     return isConnected && !!publicKey
   }
 
+  function validateForReview(): FormErrors {
+    const e = validate()
+    if (!isConnected || !publicKey) {
+      e.wallet = 'Connect your Freighter wallet to review and save contracts'
+    }
+    return e
+  }
+
+  function canAdvanceToReview(): boolean {
+    return Object.keys(validateForReview()).length === 0
+  }
+
+  function buildRuleSummaries(): RuleSummaryRow[] {
+    const seen = new Map<string, number>()
+    return rules.map((rule, index) => {
+      const signature = ruleSignature(rule)
+      const duplicateOf = seen.has(signature) ? (seen.get(signature) as number) : null
+      if (!seen.has(signature)) seen.set(signature, index)
+      return {
+        index,
+        id: rule.id,
+        type: rule.type,
+        description: rule.description ?? '',
+        parameters: { ...(rule.parameters ?? {}) },
+        duplicateOf,
+      }
+    })
+  }
+
+  function buildDuplicateWarnings(rows: RuleSummaryRow[]) {
+    return rows
+      .filter((row) => row.duplicateOf !== null)
+      .map((row) => ({
+        index: row.index,
+        duplicateOf: row.duplicateOf as number,
+        message: `Rule ${row.index + 1} duplicates rule ${(row.duplicateOf as number) + 1} (${row.type})`,
+      }))
+  }
+
+  function buildReviewRecord(): ReviewRecord {
+    const now = Date.now()
+    const rows = buildRuleSummaries()
+    const trimmedWebhookUrl = webhookUrl.trim()
+    return {
+      id: crypto.randomUUID(),
+      label: label.trim(),
+      contract_id: contractId.trim(),
+      network,
+      webhook_url: trimmedWebhookUrl,
+      webhook_masked: maskWebhookUrl(trimmedWebhookUrl),
+      webhook_valid: !!trimmedWebhookUrl && isValidUrl(trimmedWebhookUrl),
+      webhook_test: {
+        status: testStatus,
+        statusCode: testStatusCode,
+        error: testError,
+      },
+      network_verified: !!networkWarning === false && isWalletConnected(),
+      network_warning: networkWarning,
+      wallet_connected: isWalletConnected(),
+      wallet_public_key: publicKey ?? null,
+      rules: rows,
+      duplicate_warnings: buildDuplicateWarnings(rows),
+      created_at: now,
+      updated_at: now,
+    }
+  }
+
+  const reviewRecord = useMemo<ReviewRecord>(
+    () => buildReviewRecord(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [label, contractId, network, webhookUrl, rules, testStatus, testStatusCode, testError, networkWarning, isConnected, publicKey]
+  )
+
+  function goToStep(next: ReviewStep): boolean {
+    if (next === 'review') {
+      const e = validateForReview()
+      if (Object.keys(e).length > 0) {
+        setErrors(e)
+        return false
+      }
+      setErrors({})
+      setReviewedRecord(buildReviewRecord())
+    }
+    setStep(next)
+    return true
+  }
+
+  function jumpToRule(index: number) {
+    setStep('rules')
+    setErrors((prev) => ({ ...prev, rules: undefined }))
+    return index
+  }
+
   async function checkNetworkMismatch(selectedNetwork: Network) {
-    if (!window.freighter) return
     try {
-      const walletNetwork = await window.freighter.getNetwork?.()
+      const { network: walletNetwork } = await getNetworkDetails()
       const networkMap: Record<string, string> = {
         testnet: 'TESTNET',
         mainnet: 'PUBLIC',
         futurenet: 'FUTURENET',
       }
       const expectedNetwork = networkMap[selectedNetwork]
-      if (walletNetwork !== expectedNetwork) {
+      if (walletNetwork && walletNetwork !== expectedNetwork) {
         setNetworkWarning(
           `Your wallet is on ${walletNetwork}, but this contract is on ${selectedNetwork.toUpperCase()}`
         )
@@ -114,30 +262,27 @@ export function useNewContractForm() {
   }
 
   async function handleSave() {
-    const e = validate()
+    const e = validateForReview()
     if (Object.keys(e).length > 0) {
       setErrors(e)
       return
     }
 
-    if (!isConnected) {
-      setErrors({ wallet: walletGateMessage(walletError, 'save contracts') })
-      return
-    }
-
     setSaving(true)
+    const reviewed = reviewedRecord ?? buildReviewRecord()
     const contract: WatchedContract = {
-      id: crypto.randomUUID(),
-      label: label.trim(),
-      contract_id: contractId.trim(),
-      network,
-      rules,
-      webhook_url: webhookUrl.trim(),
-      created_at: Date.now(),
-      updated_at: Date.now(),
+      id: reviewed.id,
+      label: reviewed.label,
+      contract_id: reviewed.contract_id,
+      network: reviewed.network,
+      rules: rules.map((rule) => ({ ...rule, parameters: { ...(rule.parameters ?? {}) } })),
+      webhook_url: reviewed.webhook_url,
+      created_at: reviewed.created_at,
+      updated_at: reviewed.updated_at,
     }
     saveContract(contract)
     try {
+      // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route session draft marker through storage helper
       sessionStorage.setItem(STORAGE_KEYS.LAST_CREATED_CONTRACT, contract.id)
     } catch {
       // ignore storage errors
@@ -209,13 +354,21 @@ export function useNewContractForm() {
     setToast,
     networkWarning,
     setNetworkWarning,
+    step,
+    setStep,
+    reviewedRecord,
+    reviewRecord,
     isConnected,
     publicKey,
     handleWalletConnect,
     validate,
+    validateForReview,
+    canAdvanceToReview,
     isFormValid,
     isWalletConnected,
     checkNetworkMismatch,
+    goToStep,
+    jumpToRule,
     handleSave,
     handleTestWebhook,
   }

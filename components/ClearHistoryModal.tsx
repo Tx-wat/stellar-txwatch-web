@@ -16,7 +16,7 @@ export default function ClearHistoryModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
       <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4">
-        <h3 className="text-lg font-semibold text-zinc-100">Clear Alert History?</h3>
+        <h2 className="text-lg font-semibold text-zinc-100">Clear Alert History?</h2>
         <p className="text-sm text-zinc-400">
           This removes all {alertCount} alert {alertCount === 1 ? 'record' : 'records'} for{' '}
           <span className="text-zinc-200 font-medium">{contractLabel}</span>. The contract and its

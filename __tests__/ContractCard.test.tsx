@@ -8,9 +8,10 @@
  */
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
 import ContractCard from '@/components/ContractCard'
+import ContractHeader from '@/components/ContractHeader'
 import { WatchedContract } from '@/types'
 
 const alertState = vi.hoisted(() => ({
@@ -181,6 +182,168 @@ describe('ContractCard', () => {
   })
 })
 
+describe('ContractCard webhook health badge', () => {
+  const NOW = new Date('2024-06-10T12:00:00Z').getTime()
+  const FRESH_AGE = 5 * 60 * 1000 // 5 minutes
+  const STALE_AGE = 48 * 60 * 60 * 1000 // 48 hours
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const withOutcome = (outcome?: Partial<NonNullable<WatchedContract['webhook_test']>>) =>
+    ({
+      ...baseContract,
+      webhook_test: outcome
+        ? {
+            ok: true,
+            status: 200,
+            tested_at: NOW - FRESH_AGE,
+            ...outcome,
+          }
+        : undefined,
+    }) as WatchedContract
+
+  it('renders the untested variant when no outcome is stored', () => {
+    render(<ContractCard contract={withOutcome()} />)
+    const badge = screen.getByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-variant', 'untested')
+    expect(badge).toHaveTextContent(/untested/i)
+  })
+
+  it('renders the ok-fresh variant for a recent successful test', () => {
+    render(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW - FRESH_AGE })}
+      />
+    )
+    const badge = screen.getByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-variant', 'ok-fresh')
+    expect(badge).toHaveTextContent(/ok/i)
+  })
+
+  it('renders the ok-stale variant once the outcome ages past the threshold', () => {
+    render(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW - STALE_AGE })}
+      />
+    )
+    const badge = screen.getByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-variant', 'ok-stale')
+    expect(badge).toHaveTextContent(/stale/i)
+  })
+
+  it('renders the last-failed variant for a failed test', () => {
+    render(
+      <ContractCard
+        contract={withOutcome({ ok: false, status: 500, tested_at: NOW - FRESH_AGE })}
+      />
+    )
+    const badge = screen.getByTestId('webhook-health-badge')
+    expect(badge).toHaveAttribute('data-variant', 'last-failed')
+    expect(badge).toHaveTextContent(/failed/i)
+  })
+
+  it('shows time and status in the tooltip', () => {
+    const testedAt = NOW - FRESH_AGE
+    render(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 204, tested_at: testedAt })}
+      />
+    )
+    const badge = screen.getByTestId('webhook-health-badge')
+    const tooltip = badge.getAttribute('title') ?? ''
+    expect(tooltip).toContain('204')
+    expect(tooltip).toContain(new Date(testedAt).toLocaleString())
+  })
+
+  it('transitions from untested to ok-fresh after a simulated successful test', () => {
+    const { rerender } = render(<ContractCard contract={withOutcome()} />)
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'untested'
+    )
+
+    rerender(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW })}
+      />
+    )
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'ok-fresh'
+    )
+  })
+
+  it('transitions from ok-fresh to last-failed after a simulated failed test', () => {
+    const { rerender } = render(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW - FRESH_AGE })}
+      />
+    )
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'ok-fresh'
+    )
+
+    rerender(
+      <ContractCard
+        contract={withOutcome({ ok: false, status: 502, tested_at: NOW })}
+      />
+    )
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'last-failed'
+    )
+  })
+
+  it('transitions from ok-fresh to ok-stale as the outcome ages', () => {
+    const { rerender } = render(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW - FRESH_AGE })}
+      />
+    )
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'ok-fresh'
+    )
+
+    vi.setSystemTime(NOW + STALE_AGE)
+    rerender(
+      <ContractCard
+        contract={withOutcome({ ok: true, status: 200, tested_at: NOW - FRESH_AGE })}
+      />
+    )
+    expect(screen.getByTestId('webhook-health-badge')).toHaveAttribute(
+      'data-variant',
+      'ok-stale'
+    )
+  })
+})
+
+describe('webhook health badge network guard', () => {
+  const NOW = new Date('2024-06-10T12:00:00Z').getTime()
+
+  it('performs no network requests when rendering cards and headers with stored outcomes', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const contract = {
+      ...baseContract,
+      webhook_test: { ok: true, status: 200, tested_at: NOW - 60_000 },
+    } as WatchedContract
+
+    render(<ContractCard contract={contract} />)
+    render(<ContractHeader contract={contract} />)
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+})
+
 describe('ContractCard today alert badge', () => {
   beforeEach(() => {
     alertState.count = 0
@@ -219,5 +382,15 @@ describe('ContractCard today alert badge', () => {
     expect(screen.getByTestId('today-alert-badge')).toHaveTextContent('2')
     unmount()
     expect(alertState.listeners.size).toBe(0)
+  })
+
+  it('shows the total alert count badge, muted at zero (#200)', () => {
+    const { rerender } = render(<ContractCard contract={baseContract} alertCount={42} />)
+    expect(screen.getByTestId('total-alert-badge')).toHaveTextContent('Alerts: 42')
+    expect(screen.getByTestId('total-alert-badge')).toHaveClass('text-indigo-300')
+
+    rerender(<ContractCard contract={baseContract} />)
+    expect(screen.getByTestId('total-alert-badge')).toHaveTextContent('Alerts: 0')
+    expect(screen.getByTestId('total-alert-badge')).toHaveClass('text-zinc-500')
   })
 })

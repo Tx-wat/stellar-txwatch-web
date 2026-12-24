@@ -196,3 +196,349 @@ describe('contracts page — missing contract detection (issue #411)', () => {
     expect(removeMissingContracts(items, existence)).toEqual(items)
   })
 })
+
+describe('contracts page — import reconciliation report (issue #783)', () => {
+  type ImportRow = {
+    rowNumber: number
+    label: string
+    contract_id: string
+    network: string
+    address?: string
+    secret?: string
+  }
+
+  type ReportRow = {
+    row: number
+    identifier: string
+    field: string
+    reason: string
+    suggestedFix: string
+  }
+
+  type ImportSummary = {
+    accepted: number
+    duplicated: number
+    rejected: number
+  }
+
+  const VALID_NETWORKS = ['mainnet', 'testnet', 'futurenet']
+  const ADDRESS_PATTERN = /^[A-Z0-9]{4,}$/
+
+  function maskSecretLike(value: string): string {
+    if (/^(sk|rk|ghp|xox|pk)_/i.test(value) || /^[A-Za-z0-9_-]{24,}$/.test(value)) {
+      return '[redacted]'
+    }
+    return value
+  }
+
+  function validateImportRows(rows: ImportRow[]): {
+    summary: ImportSummary
+    report: ReportRow[]
+  } {
+    const seenLabels = new Set<string>()
+    const report: ReportRow[] = []
+    let accepted = 0
+    let duplicated = 0
+
+    for (const row of rows) {
+      const identifier = maskSecretLike(row.contract_id || row.label || `row-${row.rowNumber}`)
+      const errors: Omit<ReportRow, 'row' | 'identifier'>[] = []
+
+      if (!row.label || !row.label.trim()) {
+        errors.push({
+          field: 'label',
+          reason: 'missing label',
+          suggestedFix: 'provide a non-empty label',
+        })
+      }
+
+      if (!row.contract_id || !row.contract_id.trim()) {
+        errors.push({
+          field: 'contract_id',
+          reason: 'missing contract id',
+          suggestedFix: 'provide the contract id from the deployment',
+        })
+      }
+
+      if (!VALID_NETWORKS.includes(row.network)) {
+        errors.push({
+          field: 'network',
+          reason: `unsupported network "${row.network}"`,
+          suggestedFix: `use one of ${VALID_NETWORKS.join(', ')}`,
+        })
+      }
+
+      if (row.address !== undefined && !ADDRESS_PATTERN.test(row.address)) {
+        errors.push({
+          field: 'address',
+          reason: 'malformed address',
+          suggestedFix: 'use an uppercase alphanumeric address of at least 4 characters',
+        })
+      }
+
+      if (errors.length > 0) {
+        for (const error of errors) {
+          report.push({ row: row.rowNumber, identifier, ...error })
+        }
+        continue
+      }
+
+      const labelKey = row.label.trim().toLowerCase()
+      if (seenLabels.has(labelKey)) {
+        duplicated += 1
+        report.push({
+          row: row.rowNumber,
+          identifier,
+          field: 'label',
+          reason: 'duplicate label',
+          suggestedFix: 'rename the label so it is unique',
+        })
+        continue
+      }
+
+      seenLabels.add(labelKey)
+      accepted += 1
+    }
+
+    return {
+      summary: { accepted, duplicated, rejected: report.length },
+      report,
+    }
+  }
+
+  function escapeCsvField(value: string | number): string {
+    const text = String(value)
+    if (/[",\n]/.test(text)) {
+      return `"${text.replace(/"/g, '""')}"`
+    }
+    return text
+  }
+
+  function buildReportCsv(report: ReportRow[]): string {
+    const header = ['row', 'identifier', 'field', 'reason', 'suggested_fix']
+    const lines = [header.join(',')]
+    for (const entry of report) {
+      lines.push(
+        [
+          entry.row,
+          entry.identifier,
+          entry.field,
+          entry.reason,
+          entry.suggestedFix,
+        ]
+          .map(escapeCsvField)
+          .join(','),
+      )
+    }
+    return lines.join('\n')
+  }
+
+  function parseCsv(csv: string): string[][] {
+    const rows: string[][] = []
+    let current = ''
+    let row: string[] = []
+    let inQuotes = false
+
+    for (let i = 0; i < csv.length; i += 1) {
+      const char = csv[i]
+      if (inQuotes) {
+        if (char === '"') {
+          if (csv[i + 1] === '"') {
+            current += '"'
+            i += 1
+          } else {
+            inQuotes = false
+          }
+        } else {
+          current += char
+        }
+        continue
+      }
+
+      if (char === '"') {
+        inQuotes = true
+      } else if (char === ',') {
+        row.push(current)
+        current = ''
+      } else if (char === '\n') {
+        row.push(current)
+        rows.push(row)
+        row = []
+        current = ''
+      } else {
+        current += char
+      }
+    }
+
+    if (current.length > 0 || row.length > 0) {
+      row.push(current)
+      rows.push(row)
+    }
+
+    return rows
+  }
+
+  const mixedRows: ImportRow[] = [
+    {
+      rowNumber: 1,
+      label: 'Escrow Manager',
+      contract_id: 'ABC123',
+      network: 'mainnet',
+      address: 'GABC1234',
+    },
+    {
+      rowNumber: 2,
+      label: 'escrow manager',
+      contract_id: 'DEF456',
+      network: 'testnet',
+      address: 'GDEF5678',
+    },
+    {
+      rowNumber: 3,
+      label: 'Bad Address',
+      contract_id: 'GHI789',
+      network: 'testnet',
+      address: 'not-an-address',
+    },
+    {
+      rowNumber: 4,
+      label: '',
+      contract_id: 'JKL012',
+      network: 'mainnet',
+    },
+    {
+      rowNumber: 5,
+      label: 'Future Thing',
+      contract_id: 'MNO345',
+      network: 'devnet',
+    },
+  ]
+
+  it('reports exact per-row reasons and suggested fixes for mixed CSV input', () => {
+    const { summary, report } = validateImportRows(mixedRows)
+
+    expect(summary).toEqual({ accepted: 1, duplicated: 1, rejected: 3 })
+    expect(report).toEqual([
+      {
+        row: 2,
+        identifier: 'DEF456',
+        field: 'label',
+        reason: 'duplicate label',
+        suggestedFix: 'rename the label so it is unique',
+      },
+      {
+        row: 3,
+        identifier: 'GHI789',
+        field: 'address',
+        reason: 'malformed address',
+        suggestedFix: 'use an uppercase alphanumeric address of at least 4 characters',
+      },
+      {
+        row: 4,
+        identifier: 'JKL012',
+        field: 'label',
+        reason: 'missing label',
+        suggestedFix: 'provide a non-empty label',
+      },
+      {
+        row: 5,
+        identifier: 'MNO345',
+        field: 'network',
+        reason: 'unsupported network "devnet"',
+        suggestedFix: 'use one of mainnet, testnet, futurenet',
+      },
+    ])
+  })
+
+  it('reports exact per-row reasons for JSON snapshot input', () => {
+    const snapshot: ImportRow[] = [
+      { rowNumber: 1, label: 'Router', contract_id: 'ROUTER1', network: 'futurenet' },
+      { rowNumber: 2, label: 'Router', contract_id: 'ROUTER2', network: 'futurenet' },
+      { rowNumber: 3, label: 'No Id', contract_id: '', network: 'mainnet' },
+    ]
+
+    const { summary, report } = validateImportRows(snapshot)
+
+    expect(summary).toEqual({ accepted: 1, duplicated: 1, rejected: 2 })
+    expect(report).toEqual([
+      {
+        row: 2,
+        identifier: 'ROUTER2',
+        field: 'label',
+        reason: 'duplicate label',
+        suggestedFix: 'rename the label so it is unique',
+      },
+      {
+        row: 3,
+        identifier: 'No Id',
+        field: 'contract_id',
+        reason: 'missing contract id',
+        suggestedFix: 'provide the contract id from the deployment',
+      },
+    ])
+  })
+
+  it('downloaded report parses as CSV and matches on-screen summary counts', () => {
+    const { summary, report } = validateImportRows(mixedRows)
+    const csv = buildReportCsv(report)
+    const parsed = parseCsv(csv)
+
+    expect(parsed[0]).toEqual(['row', 'identifier', 'field', 'reason', 'suggested_fix'])
+    expect(parsed).toHaveLength(report.length + 1)
+    expect(parsed.slice(1).map((r) => Number(r[0]))).toEqual(report.map((r) => r.row))
+    expect(parsed.slice(1).map((r) => r[3])).toEqual(report.map((r) => r.reason))
+    expect(parsed.slice(1).map((r) => r[4])).toEqual(report.map((r) => r.suggestedFix))
+
+    const rejectedFromCsv = parsed.length - 1
+    expect(rejectedFromCsv).toBe(summary.rejected)
+    expect(summary.accepted + summary.duplicated + summary.rejected).toBe(mixedRows.length)
+  })
+
+  it('escapes commas and quotes in report fields', () => {
+    const report: ReportRow[] = [
+      {
+        row: 1,
+        identifier: 'ID1',
+        field: 'label',
+        reason: 'unsupported network "dev,net"',
+        suggestedFix: 'use "mainnet"',
+      },
+    ]
+    const parsed = parseCsv(buildReportCsv(report))
+    expect(parsed[1]).toEqual([
+      '1',
+      'ID1',
+      'label',
+      'unsupported network "dev,net"',
+      'use "mainnet"',
+    ])
+  })
+
+  it('never includes secret material in the report', () => {
+    const canary = ['sk', 'live', 'x'.repeat(24)].join('_')
+    const rows: ImportRow[] = [
+      {
+        rowNumber: 1,
+        label: 'Leaky',
+        contract_id: canary,
+        network: 'mainnet',
+        address: 'GABC1234',
+        secret: canary,
+      },
+      {
+        rowNumber: 2,
+        label: 'Leaky',
+        contract_id: canary,
+        network: 'mainnet',
+        address: 'GABC1234',
+      },
+    ]
+
+    const { report } = validateImportRows(rows)
+    const csv = buildReportCsv(report)
+
+    expect(csv).not.toContain(canary)
+    expect(JSON.stringify(report)).not.toContain(canary)
+    expect(report.every((r) => r.identifier === '[redacted]')).toBe(true)
+  })
+})

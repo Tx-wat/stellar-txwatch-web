@@ -19,12 +19,12 @@ export default function BulkDeleteModal({ count, onConfirm, onClose }: BulkDelet
         aria-describedby="bulk-delete-description"
         className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4"
       >
-        <h3 id="bulk-delete-title" className="text-lg font-semibold text-zinc-100">
+        <h2 id="bulk-delete-title" className="text-lg font-semibold text-zinc-100">
           Delete selected contracts?
-        </h3>
+        </h2>
         <p id="bulk-delete-description" className="text-sm text-zinc-400">
-          This will permanently remove {count} {count === 1 ? 'contract' : 'contracts'} and all of their
-          alert history. This action cannot be undone.
+          This will remove {count} {count === 1 ? 'contract' : 'contracts'} and all of their alert
+          history. You can undo the deletion for a few seconds afterwards.
         </p>
         <div className="flex gap-3">
           <button

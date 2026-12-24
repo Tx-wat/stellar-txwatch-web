@@ -1,6 +1,7 @@
 import { AlertRule, RuleTemplate } from '@/types'
 import { STORAGE_KEYS } from '@/lib/storageKeys'
 import { RuleTemplateSchema } from '@/lib/schemas'
+import { getStorage } from '@/lib/storage'
 
 /**
  * Persistence and change notification for reusable RuleBuilder templates.
@@ -14,11 +15,6 @@ const TEMPLATES_KEY = STORAGE_KEYS.RULE_TEMPLATES
 
 type Listener = () => void
 const listeners = new Set<Listener>()
-
-function getStorage(): Storage | undefined {
-  if (typeof window !== 'undefined') return window.localStorage
-  return (globalThis as unknown as { localStorage?: Storage }).localStorage
-}
 
 function notify(): void {
   for (const listener of Array.from(listeners)) {
@@ -115,4 +111,92 @@ export function deleteRuleTemplate(id: string): void {
   const next = templates.filter((template) => template.id !== id)
   if (next.length === templates.length) return
   writeTemplates(next)
+}
+
+function uniqueImportedName(name: string, existingNames: Set<string>): string {
+  const base = name.trim() || 'Imported template'
+  if (!existingNames.has(base.toLowerCase())) return base
+  let n = 2
+  while (existingNames.has(`${base} (${n})`.toLowerCase())) n += 1
+  return `${base} (${n})`
+}
+
+/** Export templates as a JSON string (pretty-printed). */
+export function exportRuleTemplates(templates: RuleTemplate[]): string {
+  return JSON.stringify(templates, null, 2)
+}
+
+export interface RuleTemplateImportResult {
+  imported: RuleTemplate[]
+  errors: string[]
+}
+
+/**
+ * Validate and import templates from a JSON payload.
+ * - Validates each entry via RuleTemplateSchema.
+ * - Deduplicates by name with suffixing.
+ * - Preserves rules exactly for valid entries.
+ */
+export function importRuleTemplates(payload: unknown): RuleTemplateImportResult {
+  const items = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as any).templates)
+      ? (payload as any).templates
+      : null
+
+  if (!items) {
+    return { imported: [], errors: ['Invalid import payload: expected a JSON array of templates.'] }
+  }
+
+  const existing = getRuleTemplates()
+  const existingNames = new Set(existing.map((t) => t.name.toLowerCase()))
+  const imported: RuleTemplate[] = []
+  const errors: string[] = []
+
+  items.forEach((entry, index) => {
+    const result = RuleTemplateSchema.safeParse(entry)
+    if (!result.success) {
+      const details = result.error.issues
+        .map((issue) => {
+          const path = issue.path.length > 0 ? issue.path.join('.') : 'template'
+          return `item ${index + 1}: ${path} - ${issue.message}`
+        })
+        .join('; ')
+      errors.push(details || `item ${index + 1}: invalid template`)
+      return
+    }
+
+    const name = uniqueImportedName(result.data.name, existingNames)
+    existingNames.add(name.toLowerCase())
+    imported.push({
+      ...result.data,
+      id: createId(),
+      name,
+      rules: result.data.rules.map((r) => ({ ...r })),
+      created_at: Date.now(),
+    })
+  })
+
+  if (imported.length > 0) {
+    writeTemplates([...existing, ...imported])
+  }
+
+  return { imported, errors }
+}
+
+export function duplicateRuleTemplate(id: string): RuleTemplate | null {
+  const templates = getRuleTemplates()
+  const src = templates.find((t) => t.id === id)
+  if (!src) return null
+  const existingNames = new Set(templates.map((t) => t.name.toLowerCase()))
+  const name = uniqueImportedName(`${src.name} copy`, existingNames)
+  const copy: RuleTemplate = {
+    ...src,
+    id: createId(),
+    name,
+    rules: src.rules.map((r) => ({ ...r })),
+    created_at: Date.now(),
+  }
+  writeTemplates([...templates, copy])
+  return copy
 }
