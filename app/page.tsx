@@ -83,7 +83,7 @@ export default function LandingPage() {
                   {f.icon}
                 </svg>
               </div>
-              <h3 className="font-semibold text-zinc-100">{f.title}</h3>
+              <h2 className="font-semibold text-zinc-100">{f.title}</h2>
               <p className="text-sm text-zinc-500">{f.desc}</p>
             </div>
           ))}

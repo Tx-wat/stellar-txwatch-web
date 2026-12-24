@@ -34,6 +34,24 @@ body {
   .text-balance {
     text-wrap: balance;
   }
+
+  /*
+   * Minimum 44x44 touch target for icon-only / compact controls without
+   * changing layout: the overlay is invisible and positioned over the control,
+   * so the visual size and surrounding spacing stay as they were.
+   */
+  .hit-area {
+    position: relative;
+  }
+  .hit-area::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
 }
 
 @media print {

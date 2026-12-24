@@ -1,24 +1,46 @@
 import { AlertRule } from '@/types'
 import { truncateId } from '@/lib/stellar'
+import { normalizeLocale } from '@/lib/locale'
 export { truncateId as formatId } from '@/lib/stellar'
+
+/**
+ * Options shared by the date formatters.
+ * - `locale`: BCP 47 tag such as 'de-DE'. Omitted or invalid means the runtime default.
+ * - `timeZone`: IANA zone such as 'UTC' or 'Asia/Tokyo'. Omitted means the local zone.
+ */
+export interface DateFormatOptions {
+  locale?: string
+  timeZone?: string
+}
+
+function toDateLocaleOptions(options: DateFormatOptions): Intl.DateTimeFormatOptions | undefined {
+  return options.timeZone ? { timeZone: options.timeZone } : undefined
+}
 
 /**
  * Shared formatting helpers for dates used across the app.
  * For ID truncation use truncateId() from @/lib/stellar.
  *
- * Note: formatDate/formatDateTime here always use the browser's local
- * timezone. Components that need to respect the user's UTC/local toggle
- * should use useTimezone() from @/components/TimezoneProvider instead.
+ * Note: formatDate/formatDateTime use the browser's local timezone unless a
+ * `timeZone` option is passed. Components that need to respect the user's
+ * UTC/local toggle should use useTimezone() from @/components/TimezoneProvider.
+ * See docs/FORMATTING.md for the formatter contract.
  */
 
 /** Formats a Unix ms timestamp as a locale date string (e.g. "5/29/2026"). */
-export function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString()
+export function formatDate(timestamp: number, options: DateFormatOptions = {}): string {
+  return new Date(timestamp).toLocaleDateString(
+    normalizeLocale(options.locale),
+    toDateLocaleOptions(options)
+  )
 }
 
 /** Formats a Unix ms timestamp as a locale date+time string. */
-export function formatDateTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleString()
+export function formatDateTime(timestamp: number, options: DateFormatOptions = {}): string {
+  return new Date(timestamp).toLocaleString(
+    normalizeLocale(options.locale),
+    toDateLocaleOptions(options)
+  )
 }
 
 /** Formats a Unix ms timestamp as a relative time string (e.g. "3 days ago", "just now"). */
@@ -44,18 +66,25 @@ export function formatRelativeTime(timestamp: number, now: number = Date.now()):
 export function formatRuleSummary(rule: AlertRule): string {
   switch (rule.type) {
     case 'LargeTransfer':
-      return `>= ${rule.threshold_xlm} XLM`
-    case 'HighFee':
-      return `> ${rule.threshold_stroops} stroops`
+      // Token-denominated thresholds show the raw token amount and a truncated token ID.
       return rule.asset
         ? `>= ${rule.threshold} (${truncateId(rule.asset)})`
         : `>= ${rule.threshold_xlm} XLM`
+    case 'HighFee':
+      return `> ${rule.threshold_stroops} stroops`
     case 'FunctionCalled':
       return rule.function_name || 'function'
+    case 'FunctionCallCount':
+      if (rule.function_name && rule.min_count !== undefined) return `${rule.function_name} >= ${rule.min_count} calls`
+      return rule.function_name || (rule.min_count !== undefined ? `>= ${rule.min_count} calls` : 'function calls')
     case 'AdminFunctionCalled':
       return rule.function_names?.join(', ') || 'admin functions'
     case 'SourceAccountMatch':
       return rule.source_account ? `source: ${rule.source_account.slice(0, 8)}…` : 'source account'
+    case 'MultiSigThreshold':
+      return rule.min_signers !== undefined
+        ? `MultiSigThreshold(>${rule.min_signers} signers)`
+        : 'MultiSigThreshold'
     case 'TimeWindow': {
       const parts: string[] = []
       if (rule.hours_utc?.length) parts.push(`hours: ${rule.hours_utc.join(',')}`)
@@ -63,6 +92,10 @@ export function formatRuleSummary(rule: AlertRule): string {
       if (rule.wrap_rule) parts.push(`wraps: ${rule.wrap_rule}`)
       return parts.join(' · ') || 'time window'
     }
+    case 'LedgerSequenceRange':
+      return rule.ledger_from !== undefined && rule.ledger_to !== undefined
+        ? `Ledger ${rule.ledger_from}–${rule.ledger_to}`
+        : 'ledger range'
     default:
       return ''
   }
@@ -106,8 +139,21 @@ export function exportRulesToToml(rules: AlertRule[]): string {
         }
       }
 
+      if (rule.type === 'MultiSigThreshold' && rule.min_signers != null) {
+        lines.push(`min_signers = ${rule.min_signers}`)
+      }
+
       if (rule.type === 'FunctionCalled' && rule.function_name) {
         lines.push(`function_name = ${quote(rule.function_name)}`)
+      }
+
+      if (rule.type === 'FunctionCallCount') {
+        if (rule.function_name) {
+          lines.push(`function_name = "${rule.function_name}"`)
+        }
+        if (rule.min_count != null) {
+          lines.push(`min_count = ${rule.min_count}`)
+        }
       }
 
       if (rule.type === 'AdminFunctionCalled' && rule.function_names?.length) {

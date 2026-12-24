@@ -6,10 +6,7 @@ export interface TomlRuleImport {
   skipped: number
 }
 
-// A core config nests rules under a contract (`[[contracts.rules]]`); the
-// snippet `exportRulesToToml` writes is a bare `[[rules]]` list. Both are
-// accepted so an exported snippet imports again.
-const RULE_TABLES = new Set(['[[contracts.rules]]', '[[rules]]'])
+const RULE_TABLE = '[[contracts.rules]]'
 
 // Handles the subset txwatch-core configs use: basic strings, numbers,
 // booleans and arrays of strings. Anything else is kept as a raw string and
@@ -18,7 +15,7 @@ function parseValue(raw: string): unknown {
   const value = raw.trim()
   if (value.startsWith('"')) {
     const end = value.lastIndexOf('"')
-    return value.slice(1, end).replace(/\\"/g, '"').replace(/\\/g, '\\')
+    return value.slice(1, end).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
   }
   if (value.startsWith('[')) {
     const inner = value.slice(1, value.lastIndexOf(']'))
@@ -35,7 +32,7 @@ function parseValue(raw: string): unknown {
   return bare !== '' && Number.isFinite(num) ? num : bare
 }
 
-/** Parse `[[contracts.rules]]` (or bare `[[rules]]`) tables from a txwatch-core TOML config (#646). */
+/** Parse `[[contracts.rules]]` tables from a txwatch-core TOML config (#646). */
 export function parseRulesToml(text: string): TomlRuleImport {
   const blocks: Record<string, unknown>[] = []
   let current: Record<string, unknown> | null = null
@@ -45,7 +42,7 @@ export function parseRulesToml(text: string): TomlRuleImport {
     if (!trimmed || trimmed.startsWith('#')) continue
 
     if (trimmed.startsWith('[')) {
-      current = RULE_TABLES.has(trimmed) ? {} : null
+      current = trimmed === RULE_TABLE ? {} : null
       if (current) blocks.push(current)
       continue
     }

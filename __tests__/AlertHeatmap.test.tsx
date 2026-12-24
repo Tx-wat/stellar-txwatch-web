@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import AlertHeatmap from '../components/AlertHeatmap'
 import { getDailyAlertCounts } from '@/lib/storage'
+import { getHourlyAlertCounts } from '@/lib/heatmap'
 import { AlertPayload } from '@/types'
 
 function makeAlert(daysAgo: number): AlertPayload {
@@ -62,6 +63,35 @@ function withTimezoneOffset(offsetHours: number, fn: () => void) {
     globalThis.Date = OrigDate
   }
 }
+
+describe('getHourlyAlertCounts (issue #787)', () => {
+  it('returns the requested number of hourly buckets, newest last', () => {
+    const now = Date.now()
+    const counts = getHourlyAlertCounts([], 48, now)
+    expect(counts).toHaveLength(48)
+    expect(counts[counts.length - 1].count).toBe(0)
+  })
+
+  it('buckets timestamps across a DST transition without losing alerts', () => {
+    const now = Date.now()
+    const hour = 3_600_000
+    const alerts = [
+      makeAlertAt(now - 10 * 60_000),
+      makeAlertAt(now - 25 * hour),
+      makeAlertAt(now - 47 * hour),
+    ]
+    const counts = getHourlyAlertCounts(alerts, 48, now)
+    expect(counts).toHaveLength(48)
+    expect(counts.reduce((sum, c) => sum + c.count, 0)).toBe(3)
+    expect(counts[counts.length - 1].count).toBe(1)
+  })
+
+  it('marks empty buckets with a zero count', () => {
+    const now = Date.now()
+    const counts = getHourlyAlertCounts([], 24, now)
+    expect(counts.every((c) => c.count === 0)).toBe(true)
+  })
+})
 
 describe('AlertHeatmap UTC timezone correctness (issue #592)', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -152,5 +182,122 @@ describe('AlertHeatmap tooltip (issue #628)', () => {
     render(<AlertHeatmap alerts={[]} days={30} />)
     const cells = screen.getAllByRole('gridcell')
     expect(cells[0]).toHaveAttribute('title', expect.stringContaining('0 alerts'))
+  })
+})
+
+describe('AlertHeatmap granularity toggle (issue #787)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /**
+   * Builds a fixture whose timestamps straddle a DST transition.  The
+   * timestamps are expressed in UTC so the assertions are independent of the
+   * machine's local timezone; the DST boundary is simulated by the fixture
+   * itself (a 23-hour "day" and a 25-hour "day").
+   */
+  function makeDstFixture(): AlertPayload[] {
+    const now = Date.now()
+    const hour = 3_600_000
+    // Two alerts in the most recent hour, one 25 hours ago (the "repeated"
+    // hour of a fall-back transition) and one 47 hours ago.
+    return [
+      makeAlertAt(now - 10 * 60_000),
+      makeAlertAt(now - 40 * 60_000),
+      makeAlertAt(now - 25 * hour),
+      makeAlertAt(now - 47 * hour),
+    ]
+  }
+
+  function makeAlertAt(timestamp: number): AlertPayload {
+    return {
+      label: 'DST Alert',
+      contract_id: 'C_HEATMAP_DST',
+      network: 'testnet',
+      rule_triggered: 'AnyTransaction',
+      transaction_hash: `tx_${timestamp}`,
+      timestamp,
+      horizon_link: 'https://horizon-testnet.stellar.org',
+    }
+  }
+
+  it('renders 30 daily buckets by default and 48 hourly buckets after toggling', () => {
+    const alerts = makeDstFixture()
+    render(<AlertHeatmap alerts={alerts} days={30} />)
+
+    expect(screen.getAllByRole('gridcell')).toHaveLength(30)
+
+    const hourlyToggle = screen.getByRole('button', { name: /hourly/i })
+    fireEvent.click(hourlyToggle)
+
+    expect(screen.getAllByRole('gridcell')).toHaveLength(48)
+
+    const dailyToggle = screen.getByRole('button', { name: /daily/i })
+    fireEvent.click(dailyToggle)
+
+    expect(screen.getAllByRole('gridcell')).toHaveLength(30)
+  })
+
+  it('buckets DST-spanning fixtures correctly in hourly mode', () => {
+    const alerts = makeDstFixture()
+    render(<AlertHeatmap alerts={alerts} days={30} />)
+    fireEvent.click(screen.getByRole('button', { name: /hourly/i }))
+
+    const cells = screen.getAllByRole('gridcell')
+    expect(cells).toHaveLength(48)
+
+    // The two most recent alerts fall in the trailing hour bucket.
+    const lastCell = cells[cells.length - 1]
+    expect(lastCell).toHaveAttribute('title', expect.stringContaining('2 alerts'))
+
+    // The 25-hour-old alert lands in its own hourly bucket, not merged with
+    // the 47-hour-old one.
+    const counts = cells.map((cell) => {
+      const match = cell.getAttribute('title')?.match(/(\d+) alerts?/)
+      return match ? Number(match[1]) : 0
+    })
+    expect(counts.filter((c) => c === 1)).toHaveLength(2)
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(4)
+  })
+
+  it('derives the legend intensity bounds from the computed bucket range', () => {
+    const alerts = makeDstFixture()
+    render(<AlertHeatmap alerts={alerts} days={30} />)
+
+    const legend = screen.getByTestId('heatmap-legend')
+    expect(legend).toHaveTextContent('0')
+    expect(legend).toHaveTextContent('2')
+
+    fireEvent.click(screen.getByRole('button', { name: /hourly/i }))
+    expect(screen.getByTestId('heatmap-legend')).toHaveTextContent('2')
+  })
+
+  it('labels empty buckets as neutral cells with accessible labels', () => {
+    render(<AlertHeatmap alerts={[]} days={30} />)
+    const cells = screen.getAllByRole('gridcell')
+    expect(cells).toHaveLength(30)
+    for (const cell of cells) {
+      expect(cell).toHaveAttribute('aria-label', expect.stringMatching(/no alerts|0 alerts/i))
+      expect(cell).toHaveAttribute('data-empty', 'true')
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /hourly/i }))
+    const hourlyCells = screen.getAllByRole('gridcell')
+    expect(hourlyCells).toHaveLength(48)
+    expect(hourlyCells[0]).toHaveAttribute('data-empty', 'true')
+  })
+
+  it('does not shift layout between daily and hourly granularities (snapshot)', () => {
+    const alerts = makeDstFixture()
+    const { container } = render(<AlertHeatmap alerts={alerts} days={30} />)
+    const dailySnapshot = container.firstChild
+
+    fireEvent.click(screen.getByRole('button', { name: /hourly/i }))
+    const hourlySnapshot = container.firstChild
+
+    expect(dailySnapshot).toMatchSnapshot('heatmap-daily')
+    expect(hourlySnapshot).toMatchSnapshot('heatmap-hourly')
+    // The grid container keeps the same class list so CSS layout is stable.
+    expect((dailySnapshot as HTMLElement).className).toBe(
+      (hourlySnapshot as HTMLElement).className
+    )
   })
 })

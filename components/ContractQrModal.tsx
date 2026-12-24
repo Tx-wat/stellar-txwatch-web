@@ -34,7 +34,7 @@ export default function ContractQrModal({ value, label, onClose }: ContractQrMod
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4"
     >
       <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 max-w-sm w-full space-y-4 text-center">
-        <h3 className="text-lg font-semibold text-zinc-100">{label}</h3>
+        <h2 className="text-lg font-semibold text-zinc-100">{label}</h2>
         {dataUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={dataUrl} alt={`QR code for contract ${value}`} className="mx-auto rounded-lg bg-white p-2" width={256} height={256} />

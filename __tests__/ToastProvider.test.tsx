@@ -62,3 +62,78 @@ describe('ToastProvider', () => {
     expect(screen.queryAllByRole('status')).toHaveLength(0)
   })
 })
+
+describe('ToastProvider live-region semantics (#756)', () => {
+  function Fire({ messages }: { messages: { text: string; type: 'success' | 'error' | 'info' }[] }) {
+    const { addToast } = useToast()
+    return (
+      <button onClick={() => messages.forEach((m) => addToast(m.text, m.type, 0))}>Fire</button>
+    )
+  }
+
+  it('exposes a labelled notifications region that is not itself a live region', () => {
+    render(
+      <ToastProvider>
+        <Fire messages={[{ text: 'Saved', type: 'success' }]} />
+      </ToastProvider>
+    )
+    act(() => {
+      screen.getByText('Fire').click()
+    })
+    const region = screen.getByRole('region', { name: 'Notifications' })
+    expect(region).not.toHaveAttribute('aria-live')
+  })
+
+  it('announces confirmations politely and failures assertively', () => {
+    render(
+      <ToastProvider>
+        <Fire
+          messages={[
+            { text: 'Contract saved', type: 'success' },
+            { text: 'Webhook failed', type: 'error' },
+          ]}
+        />
+      </ToastProvider>
+    )
+    act(() => {
+      screen.getByText('Fire').click()
+    })
+    const polite = screen.getByText('Contract saved').closest('[role]')!
+    expect(polite).toHaveAttribute('role', 'status')
+    expect(polite).toHaveAttribute('aria-live', 'polite')
+    expect(polite).toHaveAttribute('aria-atomic', 'true')
+
+    const assertive = screen.getByText('Webhook failed').closest('[role]')!
+    expect(assertive).toHaveAttribute('role', 'alert')
+    expect(assertive).toHaveAttribute('aria-live', 'assertive')
+  })
+
+  it('keeps toasts in stacking order and dismissing one leaves the others untouched', () => {
+    render(
+      <ToastProvider>
+        <Fire
+          messages={[
+            { text: 'First', type: 'info' },
+            { text: 'Second', type: 'info' },
+          ]}
+        />
+      </ToastProvider>
+    )
+    act(() => {
+      screen.getByText('Fire').click()
+    })
+    const region = screen.getByRole('region', { name: 'Notifications' })
+    const order = Array.from(region.querySelectorAll('[data-toast-type]')).map((el) =>
+      el.textContent?.includes('First') ? 'First' : 'Second'
+    )
+    expect(order).toEqual(['First', 'Second'])
+
+    const second = screen.getByText('Second').closest('[data-toast-type]')!
+    act(() => {
+      screen.getAllByLabelText('Dismiss notification')[0]!.click()
+    })
+    // The surviving toast is the same DOM node: it is not re-rendered as a new announcement.
+    expect(screen.getByText('Second').closest('[data-toast-type]')).toBe(second)
+    expect(screen.queryByText('First')).not.toBeInTheDocument()
+  })
+})

@@ -5,6 +5,8 @@ const config: Config = {
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
+    // lib/a11y.ts holds shared class strings (focus ring, hit area)
+    "./lib/**/*.{js,ts,jsx,tsx}",
   ],
   darkMode: "class",
   theme: {
@@ -12,6 +14,8 @@ const config: Config = {
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
+        // Focus ring colour shared by every interactive control (see lib/a11y.ts)
+        focus: "#818cf8",
       },
       fontFamily: {
         sans: ["ui-sans-serif", "system-ui", "sans-serif"],

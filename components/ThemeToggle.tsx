@@ -1,6 +1,7 @@
 'use client'
 
 import { useTheme } from './ThemeProvider'
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 
 /**
  * A compact toggle button that switches between dark and light themes.
@@ -10,6 +11,16 @@ import { useTheme } from './ThemeProvider'
 export default function ThemeToggle() {
   const { theme, toggleTheme } = useTheme()
   const isDark = theme === 'dark'
+
+  useKeyboardShortcuts([
+    {
+      id: 'toggle-theme',
+      combo: 'mod+shift+l',
+      scope: 'global',
+      description: 'Toggle dark / light theme',
+      handler: toggleTheme,
+    },
+  ])
 
   return (
     <button
