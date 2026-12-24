@@ -32,6 +32,7 @@ export function classifyFreighterError(error: unknown): FreighterStatus {
 function forgetCachedKey() {
   window.__freighterPublicKey = null
   try {
+    // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route wallet key persistence through storage helper
     localStorage.removeItem(STORAGE_KEYS.FREIGHTER_PUBLIC_KEY)
   } catch {
     // Storage may be unavailable (private browsing); the in-memory state is enough.
@@ -41,6 +42,7 @@ function forgetCachedKey() {
 function rememberCachedKey(key: string) {
   window.__freighterPublicKey = key
   try {
+    // eslint-disable-next-line no-restricted-globals -- TODO(ADR-0001): route wallet key persistence through storage helper
     localStorage.setItem(STORAGE_KEYS.FREIGHTER_PUBLIC_KEY, key)
   } catch {
     // Storage may be unavailable (private browsing); the in-memory state is enough.

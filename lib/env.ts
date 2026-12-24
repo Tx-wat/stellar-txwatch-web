@@ -22,11 +22,26 @@ const optionalBaseUrl = (name: string) =>
     })
     .transform((value) => value.replace(/\/+$/, ''))
 
+/**
+ * Optional Sentry DSN. Empty/unset becomes '' (error tracking disabled).
+ * A set value must look like https://<key>@<host>/<project>.
+ */
+const optionalSentryDsn = (name: string) =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => value ?? '')
+    .refine((value) => value === '' || /^https:\/\/[^@\s]+@[^/\s]+\/\S+$/.test(value), {
+      message: `${name} must look like https://<key>@<host>/<project>`,
+    })
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   NEXT_PUBLIC_API_URL: optionalBaseUrl('NEXT_PUBLIC_API_URL'),
   NEXT_PUBLIC_HORIZON_URL: optionalBaseUrl('NEXT_PUBLIC_HORIZON_URL'),
   NEXT_PUBLIC_SOROBAN_RPC_URL: optionalBaseUrl('NEXT_PUBLIC_SOROBAN_RPC_URL'),
+  NEXT_PUBLIC_SENTRY_DSN: optionalSentryDsn('NEXT_PUBLIC_SENTRY_DSN'),
   DEBUG_STORAGE: z
     .string()
     .optional()
@@ -48,6 +63,7 @@ function readEnv(): Env {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
     NEXT_PUBLIC_HORIZON_URL: process.env.NEXT_PUBLIC_HORIZON_URL,
     NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
+    NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN,
     DEBUG_STORAGE: process.env.DEBUG_STORAGE,
     ANALYZE: process.env.ANALYZE,
   })

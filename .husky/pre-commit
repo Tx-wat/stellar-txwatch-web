@@ -1,1 +1,18 @@
+#!/usr/bin/env sh
+# Lint and format staged TS/TSX files. CI re-runs the same checks, so this hook
+# is a fast local feedback loop rather than the only gate.
+#
+# Escape hatch: SKIP_HOOKS=1 git commit ...   (see CONTRIBUTING.md, "Skipping the pre-commit hook")
+if [ "${SKIP_HOOKS:-}" = "1" ]; then
+  if [ -z "${SKIP_REASON:-}" ] && [ -r /dev/tty ]; then
+    printf 'Reason for skipping the pre-commit hook: ' > /dev/tty
+    read -r SKIP_REASON < /dev/tty || SKIP_REASON=""
+  fi
+  reason="${SKIP_REASON:-no reason given}"
+  echo "pre-commit: skipped (SKIP_HOOKS=1, reason: $reason). CI will run lint and format checks." >&2
+  log="$(git rev-parse --git-dir 2>/dev/null)/skipped-hooks.log"
+  printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$reason" >> "$log" 2>/dev/null || true
+  exit 0
+fi
+
 npx lint-staged

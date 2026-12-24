@@ -5,15 +5,20 @@ import FreighterConnect from '@/components/FreighterConnect'
 import WalletStatusBadge from '@/components/WalletStatusBadge'
 import MobileNav from '@/components/MobileNav'
 import WebVitals from '@/components/WebVitals'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 import { StorageProvider } from '@/lib/StorageContext'
 import { ToastProvider } from '@/components/ToastProvider'
+import { StorageErrorBridge } from '@/components/StorageErrorBridge'
 import { TimezoneProvider } from '@/components/TimezoneProvider'
-import { ThemeProvider } from '@/components/ThemeProvider'
+import ThemeProvider from '@/components/ThemeProvider'
 import ThemeToggle from '@/components/ThemeToggle'
 import OnboardingTour from '@/components/OnboardingTour'
 import HeaderSyncStatus from '@/components/HeaderSyncStatus'
+import ConnectivityIndicator from '@/components/ConnectivityIndicator'
 import NewContractShortcut from '@/components/NewContractShortcut'
-import ShortcutHelpOverlay from '@/components/ShortcutHelpOverlay'
+import ThemeProvider from '@/components/ThemeProvider'
+import ThemeToggle from '@/components/ThemeToggle'
 
 export const metadata: Metadata = {
   title: {
@@ -26,20 +31,24 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     /*
-     * Start with class="dark" so the initial SSR paint matches the app's
-     * default dark theme.  ThemeProvider's useEffect will immediately
-     * reconcile this with the user's stored preference or OS setting on the
-     * client without a visible flash.
+     * class="dark" is only the server-rendered fallback. The inline script in
+     * <head> runs before first paint and replaces it with the stored override,
+     * else the system preference, so there is no flash of the wrong theme.
+     * suppressHydrationWarning is needed because that script changes the
+     * <html> class (and sets the colour-scheme meta) before React hydrates.
      */
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <meta name="color-scheme" content="dark" />
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors duration-200">
-        <WebVitals />
         <ThemeProvider>
+          <WebVitals />
+          <NewContractShortcut />
           <ToastProvider>
             <TimezoneProvider>
               <StorageProvider>
-                <NewContractShortcut />
-                <ShortcutHelpOverlay />
                 <header className="no-print border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm sticky top-0 z-50">
                   <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
                     <Link href="/" className="flex items-center gap-2 font-bold text-lg tracking-tight">
@@ -52,6 +61,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <nav className="hidden sm:flex items-center gap-6 text-sm text-zinc-600 dark:text-zinc-400">
                       <Link href="/dashboard" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Dashboard</Link>
                       <Link href="/contracts" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Contracts</Link>
+                      <Link href="/contracts/compare" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Compare</Link>
                       <Link href="/settings" className="hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors">Settings</Link>
                       <a
                         href="https://github.com/Tx-wat"
@@ -65,6 +75,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
                     <div className="flex items-center gap-3">
                       <ThemeToggle />
+                      <ConnectivityIndicator />
                       <HeaderSyncStatus />
                       <WalletStatusBadge />
                       <FreighterConnect />

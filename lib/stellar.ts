@@ -1,5 +1,6 @@
 import { Network } from '@/types'
 import { StrKey, scValToNative, xdr } from '@stellar/stellar-sdk'
+import { probeAndRecord, type EndpointProbe } from '@/lib/endpointHealth'
 
 const HORIZON_DEFAULTS: Record<Network, string> = {
   mainnet: 'https://horizon.stellar.org',
@@ -25,12 +26,6 @@ function validOverride(value: string | undefined): string | undefined {
     return undefined
   }
 }
-
-const mainnetRpcUrl =
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET ||
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-  'https://mainnet.sorobanrpc.com'
-
 function horizonUrl(network: Network): string {
   const specific = validOverride(
     process.env[`NEXT_PUBLIC_HORIZON_URL_${network.toUpperCase()}`]
@@ -151,18 +146,7 @@ export function explorerContractUrl(
   }
 }
 
-/**
- * Native XLM balance for a Stellar account. Contract (C...) addresses have no
- * Horizon account record, so they resolve to null (#649).
- */
-export async function fetchNativeBalance(network: Network, accountId: string): Promise<string | null> {
-  if (!StrKey.isValidEd25519PublicKey(accountId)) return null
-  const server = new Horizon.Server(HORIZON_URLS[network])
-  const account = await server.accounts().accountId(accountId).call()
-  const native = account.balances.find((balance) => balance.asset_type === 'native')
-  return native?.balance ?? null
-}
-
+/** Abbreviate a long identifier for display. */
 /**
  * Abbreviate a long identifier for display.
  *
@@ -171,6 +155,18 @@ export async function fetchNativeBalance(network: Network, accountId: string): P
  * @returns The identifier unchanged when short enough, otherwise
  *   `${first}...${last}`.
  */
+/**
+ * Native XLM balance for a Stellar account. Contract (C...) addresses have no
+ * Horizon account record, so they resolve to null (#649).
+ */
+export async function fetchNativeBalance(network: Network, accountId: string): Promise<string | null> {
+  if (!StrKey.isValidEd25519PublicKey(accountId)) return null
+  const server = new Horizon.Server(HORIZON_DEFAULTS[network])
+  const account = await server.accounts().accountId(accountId).call()
+  const native = account.balances.find((balance) => balance.asset_type === 'native')
+  return native?.balance ?? null
+}
+
 export function truncateId(id: string, chars = 8): string {
   if (id.length <= chars * 2 + 3) return id
   return `${id.slice(0, chars)}...${id.slice(-chars)}`
@@ -222,21 +218,6 @@ export function validateContractId(id: string): ContractIdValidationResult {
     }
   }
   return { valid: true }
-}
-
-/**
- * Validate a URL for use as a webhook endpoint.
- *
- * @param url - Candidate URL string.
- * @returns `true` only for valid HTTPS URLs.
- */
-export function isValidUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:'
-  } catch {
-    return false
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -307,6 +288,11 @@ function normalizeArgs(
   return { network: (networks.includes(b) ? b : 'testnet') as Network, contractId: a }
 }
 
+/** User-triggered health probe for a network's Soroban RPC. Records the outcome. */
+export function probeNetworkNow(network: Network): Promise<EndpointProbe> {
+  return probeAndRecord(network, (n) => sorobanRpc(n, 'getLatestLedger', {}))
+}
+
 export interface ContractExistsResult {
   exists: boolean
   error?: string
@@ -318,98 +304,15 @@ export async function checkContractExists(
 ): Promise<ContractExistsResult> {
   const { network, contractId } = normalizeArgs(first, second)
   try {
-    const result = await sorobanRpc<{
-      entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
-    }>(network, 'getLedgerEntries', { keys: [contractId] })
-    const exists = (result.entries ?? []).some((entry) => entry != null)
+    const result = await probeAndRecord(network, () =>
+      sorobanRpc<{
+        entries?: Array<{ key?: string; xdr?: string; lastModifiedLedgerSeq?: number } | null>
+      }>(network, 'getLedgerEntries', { keys: [contractId] }),
+    )
+    const exists = ((result as { entries?: Array<unknown> }).entries ?? []).some((entry) => entry != null)
     return { exists }
   } catch (err) {
     return { exists: false, error: err instanceof Error ? err.message : String(err) }
-  }
-}
-
-/**
- * Backward-compatible alias for the on-chain existence check. Prefer
- * `verifyContractExistsOnNetwork` for new code (registration and network-edit
- * flows share that single implementation).
- */
-export async function contractExistsOnNetwork(
-  first: string,
-  second: string
-): Promise<ContractExistsResult> {
-  return checkContractExists(first, second)
-}
-
-export type ContractVerificationStatus =
-  | 'exists'
-  | 'not-found'
-  | 'invalid-id'
-  | 'error'
-
-export interface ContractVerificationResult {
-  /** True only when the contract was found on the target network. */
-  exists: boolean
-  status: ContractVerificationStatus
-  network: Network
-  contractId: string
-  /** Human-readable, actionable message suitable for inline UI display. */
-  message: string
-  /** Underlying RPC/transport error, when `status === 'error'`. */
-  error?: string
-}
-
-/**
- * Shared on-chain existence verification helper (#792).
- *
- * Single implementation used by both the contract registration flow and the
- * NetworkEditField network-change flow. Wraps the existing
- * `contractExistsOnNetwork` API call and returns a structured result with
- * actionable messaging so callers can block save on failure.
- */
-export async function verifyContractExistsOnNetwork(
-  contractId: string,
-  network: Network,
-): Promise<ContractVerificationResult> {
-  if (!isValidContractId(contractId)) {
-    return {
-      exists: false,
-      status: 'invalid-id',
-      network,
-      contractId,
-      message:
-        'This contract ID is not a valid Stellar contract address. Check the ID for typos before continuing.',
-    }
-  }
-
-  const result = await contractExistsOnNetwork(contractId, network)
-
-  if (result.error) {
-    return {
-      exists: false,
-      status: 'error',
-      network,
-      contractId,
-      error: result.error,
-      message: `Could not verify the contract on ${network}. ${result.error}. Check your connection or RPC settings and try again.`,
-    }
-  }
-
-  if (!result.exists) {
-    return {
-      exists: false,
-      status: 'not-found',
-      network,
-      contractId,
-      message: `Contract ${truncateId(contractId)} was not found on ${network}. Deploy it there first, or choose a network where it exists.`,
-    }
-  }
-
-  return {
-    exists: true,
-    status: 'exists',
-    network,
-    contractId,
-    message: `Contract ${truncateId(contractId)} verified on ${network}.`,
   }
 }
 

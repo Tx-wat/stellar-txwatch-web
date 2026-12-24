@@ -20,7 +20,8 @@
 
 import { useMemo, useState } from 'react'
 import { AlertPayload } from '@/types'
-import { getDailyAlertCounts, DailyAlertCount } from '@/lib/storage'
+import { getAlerts } from '@/lib/storage'
+import { selectDailyAlertBuckets, type DailyAlertBucket } from '@/lib/alertSelectors'
 
 export type HeatmapGranularity = 'daily' | 'hourly'
 
@@ -167,14 +168,14 @@ export default function AlertHeatmap({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const [granularity, setGranularity] = useState<HeatmapGranularity>('daily')
 
-  const dailyCounts: DailyAlertCount[] = useMemo(() => {
+  const dailyCounts: DailyAlertBucket[] = useMemo(() => {
     if (alerts !== undefined) {
-      return getDailyAlertCounts(alerts, days)
+      return selectDailyAlertBuckets(alerts, days)
     }
     if (contractId) {
-      return getDailyAlertCounts(contractId, days)
+      return selectDailyAlertBuckets(getAlerts(contractId), days)
     }
-    return getDailyAlertCounts([], days)
+    return selectDailyAlertBuckets([], days)
   }, [alerts, contractId, days])
 
   const hourlyCounts: HourlyAlertCount[] = useMemo(() => {
