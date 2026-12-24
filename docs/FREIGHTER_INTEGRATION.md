@@ -9,6 +9,8 @@ Freighter is a browser extension that manages Stellar keypairs and signs transac
 - Verify the user's current network (Mainnet, Testnet, Futurenet)
 - Sign and submit transactions to the Stellar network
 
+> **Related (live alert ingestion):** Freighter handles wallet identity/signing only. Live alert ingestion from `stellar-txwatch-core` uses SSE with header-based API-key auth configured in Settings; see [ADR-0003](./adr/0003-live-alert-ingestion.md) for the transport/credential decision and fallback semantics (stored-history rendering remains unchanged when the stream is unavailable).
+
 ## Freighter API Package
 
 The dashboard talks to Freighter through the official [`@stellar/freighter-api`](https://www.npmjs.com/package/@stellar/freighter-api) package rather than the injected `window.freighter` global. The package handles extension detection, permission requests and error reporting consistently across browsers.
