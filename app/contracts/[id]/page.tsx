@@ -80,6 +80,7 @@ const AlertHeatmap = dynamic(() => import('@/components/AlertHeatmap'), {
   loading: () => <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-900/40 animate-pulse" aria-hidden="true" />,
 })
 import ContractDetailLoading from './loading'
+import ContractDetailErrorBoundary from '@/components/ContractDetailErrorBoundary'
 
 const LEDGERS_PER_DAY = 17280
 
@@ -140,7 +141,7 @@ async function fetchContractInstance(
 }
 
 
-export default function ContractDetailPage({ params }: { params: { id: string } }) {
+function ContractDetailPage({ params }: { params: { id: string } }) {
   const router = useRouter()
   const { trackEvent } = useAnalytics()
   const toast = useToastOptional()
@@ -1589,5 +1590,13 @@ export default function ContractDetailPage({ params }: { params: { id: string } 
         />
       )}
     </div>
+  )
+}
+
+export default function ContractDetailPageWithBoundary(props: { params: { id: string } }) {
+  return (
+    <ContractDetailErrorBoundary>
+      <ContractDetailPage {...props} />
+    </ContractDetailErrorBoundary>
   )
 }
