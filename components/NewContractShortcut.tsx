@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 
 /** Human-readable label for the shortcut, shown in the UI. */
 export const NEW_CONTRACT_SHORTCUT_LABEL = '⌘N / Ctrl+N'
@@ -36,19 +36,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export default function NewContractShortcut() {
   const router = useRouter()
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented) return
-      if (!isNewContractShortcut(event)) return
-      if (isEditableTarget(event.target)) return
-
-      event.preventDefault()
-      router.push('/contracts/new')
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [router])
+  useKeyboardShortcuts([
+    {
+      id: 'new-contract',
+      combo: 'mod+n',
+      scope: 'global',
+      label: NEW_CONTRACT_SHORTCUT_LABEL,
+      description: 'Open the add-contract form',
+      ignoreEditable: true,
+      handler: () => router.push('/contracts/new'),
+    },
+  ])
 
   return null
 }
