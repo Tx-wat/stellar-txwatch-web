@@ -7,9 +7,11 @@ import {
 import { vi } from 'vitest';
 
 const captureExceptionMock = vi.fn();
+const addBreadcrumbMock = vi.fn();
 
 vi.mock('@sentry/nextjs', () => ({
   captureException: (...args: unknown[]) => captureExceptionMock(...args),
+  addBreadcrumb: (...args: unknown[]) => addBreadcrumbMock(...args),
 }));
 
 const localStorageMock = (() => {
@@ -27,6 +29,7 @@ beforeEach(() => {
   localStorageMock.clear();
   clearStorageErrorHandlers();
   captureExceptionMock.mockClear();
+  addBreadcrumbMock.mockClear();
   delete process.env.NEXT_PUBLIC_SENTRY_DSN;
 });
 
@@ -97,5 +100,38 @@ describe('safeParseStorage Sentry forwarding', () => {
     localStorage.setItem('sentry-off', 'not json');
     safeParseStorage('sentry-off', null);
     expect(captureExceptionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('storage error breadcrumbs', () => {
+  it('adds a breadcrumb for storage parse errors when Sentry is enabled', () => {
+    process.env.NEXT_PUBLIC_SENTRY_DSN = 'https://example.ingest.sentry.io/1';
+    localStorage.setItem('crumb-bad', '{not valid json}');
+    safeParseStorage('crumb-bad', null);
+
+    expect(addBreadcrumbMock).toHaveBeenCalledTimes(1);
+    const [breadcrumb] = addBreadcrumbMock.mock.calls[0] as [Record<string, unknown>];
+    expect(breadcrumb.category).toBe('storage.error');
+    expect(breadcrumb.level).toBe('warning');
+    expect(breadcrumb.message).toContain('crumb-bad');
+    expect((breadcrumb.data as Record<string, unknown>).key).toBe('crumb-bad');
+  });
+
+  it('truncates rawValue in breadcrumbs on injected failures', () => {
+    process.env.NEXT_PUBLIC_SENTRY_DSN = 'https://example.ingest.sentry.io/1';
+    const longValue = 'y'.repeat(5000);
+    localStorage.setItem('crumb-long', longValue);
+    safeParseStorage('crumb-long', null);
+
+    const [breadcrumb] = addBreadcrumbMock.mock.calls[0] as [Record<string, unknown>];
+    const rawValue = (breadcrumb.data as Record<string, unknown>).rawValue as string;
+    expect(rawValue.length).toBeLessThan(longValue.length);
+    expect(rawValue.length).toBeLessThanOrEqual(200);
+  });
+
+  it('does not add breadcrumbs when Sentry is disabled', () => {
+    localStorage.setItem('crumb-off', 'not json');
+    safeParseStorage('crumb-off', null);
+    expect(addBreadcrumbMock).not.toHaveBeenCalled();
   });
 });

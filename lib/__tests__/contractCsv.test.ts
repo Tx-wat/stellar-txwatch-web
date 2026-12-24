@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { StrKey } from '@stellar/stellar-sdk'
 import { WatchedContract } from '@/types'
-import { parseCsvLine, importContractsFromCsv, contractKey } from '../contractCsv'
+import { importContractsFromCsv, contractKey } from '../contractCsv'
+import { parseCsvLine } from '@/lib/serialization'
+import { csvEscapingCases, csvInjectionCases } from '@/lib/serialization/__tests__/fixtures'
 
 const { saveContract, getContracts } = vi.hoisted(() => ({
   saveContract: vi.fn(),
@@ -23,17 +25,13 @@ beforeEach(() => {
   getContracts.mockReturnValue([])
 })
 
-describe('parseCsvLine', () => {
-  it('splits plain cells and trims whitespace', () => {
-    expect(parseCsvLine(' a , b ,c ')).toEqual(['a', 'b', 'c'])
+describe('parseCsvLine (shared serialization suite)', () => {
+  it.each(csvEscapingCases)('$name', ({ input, expected }) => {
+    expect(parseCsvLine(input)).toEqual(expected)
   })
 
-  it('supports quoted cells containing commas', () => {
-    expect(parseCsvLine('a,"b,c",d')).toEqual(['a', 'b,c', 'd'])
-  })
-
-  it('unescapes doubled quotes inside quoted cells', () => {
-    expect(parseCsvLine('"say ""hi""",x')).toEqual(['say "hi"', 'x'])
+  it.each(csvInjectionCases)('neutralizes formula injection: $name', ({ input, expected }) => {
+    expect(parseCsvLine(input)).toEqual(expected)
   })
 })
 
@@ -156,6 +154,33 @@ describe('importContractsFromCsv', () => {
       skipped: 0,
       errors: [{ line: 0, message: 'CSV file is empty' }],
     })
+  })
+
+  it('parses quoted labels containing commas and escaped quotes', () => {
+    const csv = [
+      HEADER,
+      `${idA},"Alpha, Inc. ""HQ""",testnet,https://a.example/hook`,
+    ].join('\n')
+    const result = importContractsFromCsv(csv)
+
+    expect(result).toEqual({ imported: 1, skipped: 0, errors: [] })
+    expect(saveContract.mock.calls[0][0]).toMatchObject({
+      contract_id: idA,
+      label: 'Alpha, Inc. "HQ"',
+    })
+  })
+
+  it('rejects rows whose cells carry spreadsheet formula injection payloads', () => {
+    const csv = [
+      HEADER,
+      `${idA},=HYPERLINK("https://evil.example"),testnet,https://a.example/hook`,
+    ].join('\n')
+    const result = importContractsFromCsv(csv)
+
+    expect(result.imported).toBe(0)
+    expect(result.skipped).toBe(1)
+    expect(result.errors[0].message).toContain('label is required')
+    expect(saveContract).not.toHaveBeenCalled()
   })
 })
 

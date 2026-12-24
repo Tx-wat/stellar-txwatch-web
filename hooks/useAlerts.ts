@@ -1,66 +1,65 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { AlertPayload } from '@/types'
 import { useStorageAdapter } from '@/lib/StorageContext'
-import { getAlertCounts, onAlertsChange } from '@/lib/storage'
+import { StorageAdapter } from '@/lib/storageAdapter'
+
+function subscribeToAlerts(adapter: StorageAdapter, callback: () => void): () => void {
+  return adapter.subscribe((change) => {
+    if (change === 'alerts') callback()
+  })
+}
 
 export function useAlerts(contractId: string | undefined) {
   const adapter = useStorageAdapter()
-  const [alerts, setAlerts] = useState<AlertPayload[]>([])
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const alerts = useMemo(
+    () => (contractId ? allAlerts.filter((a) => a.contract_id === contractId) : []),
+    [allAlerts, contractId]
+  )
 
-  const refresh = useCallback(async () => {
-    setAlerts(contractId ? await adapter.getAlerts(contractId) : [])
-  }, [adapter, contractId])
+  const add = useCallback(
+    async (alert: AlertPayload): Promise<void> => {
+      await adapter.addAlert(alert)
+    },
+    [adapter]
+  )
 
-  useEffect(() => {
-    refresh()
-    return adapter.subscribe((change) => {
-      if (change === 'alerts') refresh()
-    })
-  }, [adapter, refresh])
-
-  async function add(alert: AlertPayload): Promise<void> {
-    await adapter.addAlert(alert)
-    await refresh()
-  }
+  // No-op: alerts are always current via useSyncExternalStore. Kept so
+  // existing callers that invoke refresh() after a mutation keep working.
+  const refresh = useCallback(async () => {}, [])
 
   return { alerts, add, refresh }
 }
 
 export function useTodayAlertCount() {
   const adapter = useStorageAdapter()
-  const [count, setCount] = useState(0)
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  useEffect(() => {
-    const refresh = async () => setCount(await adapter.getTodayAlertCount())
-    refresh()
-    const unsubAdapter = adapter.subscribe((change) => {
-      if (change === 'alerts') refresh()
-    })
-    const unsubStorage = onAlertsChange(refresh)
-    return () => {
-      unsubAdapter()
-      unsubStorage()
-    }
-  }, [adapter])
-
-  return count
+  return useMemo(() => {
+    const start = new Date().setHours(0, 0, 0, 0)
+    return allAlerts.filter((a) => a.timestamp >= start).length
+  }, [allAlerts])
 }
 
 /**
- * Timestamp of the most recent alert for each contract, keyed by contract_id.
- * Computed in one pass and only recomputed when alerts change.
+ * All stored alerts across every contract. Used by range-scoped dashboard
+ * selectors (lib/alertSelectors.ts) which filter/aggregate client-side.
  */
-export function useLastAlertTimes() {
+export function useAllAlerts() {
   const adapter = useStorageAdapter()
-  const [times, setTimes] = useState<Record<string, number>>({})
+  const [alerts, setAlerts] = useState<AlertPayload[]>([])
 
   useEffect(() => {
     let cancelled = false
     const refresh = async () => {
-      const next = await adapter.getLastAlertTimes()
-      if (!cancelled) setTimes(next)
+      const next = await adapter.getAllAlerts()
+      if (!cancelled) setAlerts(next)
     }
     refresh()
     const unsubscribe = adapter.subscribe((change) => {
@@ -72,21 +71,27 @@ export function useLastAlertTimes() {
     }
   }, [adapter])
 
-  return times
+  return alerts
 }
 
 /**
- * Total number of alerts recorded per contract, keyed by contract_id (#200).
- * Recomputed when alerts change, in the same tab or another one.
+ * Timestamp of the most recent alert for each contract, keyed by contract_id.
+ * Computed in one pass and only recomputed when alerts change.
  */
-export function useAlertCounts() {
-  const [counts, setCounts] = useState<Record<string, number>>({})
+export function useLastAlertTimes() {
+  const adapter = useStorageAdapter()
+  const subscribe = useCallback((cb: () => void) => subscribeToAlerts(adapter, cb), [adapter])
+  const getSnapshot = useCallback(() => adapter.getAllAlertsSnapshot(), [adapter])
+  const allAlerts = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  useEffect(() => {
-    const refresh = () => setCounts(getAlertCounts())
-    refresh()
-    return onAlertsChange(refresh)
-  }, [])
-
-  return counts
+  return useMemo(() => {
+    const times: Record<string, number> = {}
+    for (const alert of allAlerts) {
+      const current = times[alert.contract_id]
+      if (current === undefined || alert.timestamp > current) {
+        times[alert.contract_id] = alert.timestamp
+      }
+    }
+    return times
+  }, [allAlerts])
 }

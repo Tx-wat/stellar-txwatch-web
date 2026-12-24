@@ -10,6 +10,7 @@ An ADR captures **one** decision: the context that forced it, the options that w
 |---|---|---|
 | [ADR-0001](./0001-localstorage-first-storage.md) | localStorage-first storage with optional core API | Accepted |
 | [ADR-0002](./0002-freighter-only-wallet.md) | Freighter as the only supported wallet | Accepted |
+| [ADR-0003](./0003-live-alert-ingestion.md) | Live alert ingestion transport (SSE) and credential handling | Accepted |
 
 ## Writing a new ADR
 

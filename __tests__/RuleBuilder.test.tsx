@@ -413,6 +413,186 @@ describe('RuleBuilder', () => {
     expect(screen.getByText(/wraps: LargeTransfer/)).toBeInTheDocument()
   })
 
+  // ── LedgerSequenceRange (issue #731) ───────────────────────────────────────
+
+  it('shows the from/to ledger inputs for LedgerSequenceRange', () => {
+    render(<Harness />)
+    selectType('LedgerSequenceRange')
+    expect(screen.getByPlaceholderText('e.g. 1000000')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('e.g. 1000100')).toBeInTheDocument()
+  })
+
+  it('errors when LedgerSequenceRange is missing from/to', () => {
+    render(<Harness />)
+    selectType('LedgerSequenceRange')
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a valid "from" ledger sequence')).toBeInTheDocument()
+  })
+
+  it('errors when LedgerSequenceRange "from" is greater than "to"', () => {
+    render(<Harness />)
+    selectType('LedgerSequenceRange')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '200' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000100'), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(
+      screen.getByText('"From" ledger must be less than or equal to "to" ledger')
+    ).toBeInTheDocument()
+  })
+
+  it('errors when a LedgerSequenceRange bound is negative', () => {
+    render(<Harness />)
+    selectType('LedgerSequenceRange')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '-5' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000100'), { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Ledger sequence numbers must be 0 or greater')).toBeInTheDocument()
+  })
+
+  it('adds a valid LedgerSequenceRange rule at the boundary where from equals to', () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    selectType('LedgerSequenceRange')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '500' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000100'), { target: { value: '500' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'LedgerSequenceRange', ledger_from: 500, ledger_to: 500 },
+    ])
+    expect(screen.getByText('Ledger 500–500')).toBeInTheDocument()
+  })
+
+  it('adds a valid LedgerSequenceRange rule and shows the range summary', () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    selectType('LedgerSequenceRange')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '1000000' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000100'), { target: { value: '1000100' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'LedgerSequenceRange', ledger_from: 1000000, ledger_to: 1000100 },
+    ])
+    expect(screen.getByText('Ledger 1000000–1000100')).toBeInTheDocument()
+    expect(screen.getByText('Ledger Range')).toBeInTheDocument()
+  })
+
+  it('warns on duplicate LedgerSequenceRange rules', () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[{ type: 'LedgerSequenceRange', ledger_from: 10, ledger_to: 20 }]}
+        onChange={onChange}
+      />
+    )
+    selectType('LedgerSequenceRange')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '10' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1000100'), { target: { value: '20' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('This rule already exists')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  // ── FunctionCallCount (issue #729) ──────────────────────────────────────────
+
+  it('lists FunctionCallCount and shows the function name and count inputs', () => {
+    render(<Harness />)
+    expect(screen.getByRole('option', { name: /FunctionCallCount/ })).toBeInTheDocument()
+    selectType('FunctionCallCount')
+    expect(screen.getByPlaceholderText('e.g. mint')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('e.g. 3')).toBeInTheDocument()
+    expect(screen.getByText(/per transaction, not per poll cycle/)).toBeInTheDocument()
+  })
+
+  it('errors when FunctionCallCount has a blank function name', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a function name')).toBeInTheDocument()
+  })
+
+  it('rejects an invalid FunctionCallCount function name', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: '1bad-name' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(
+      screen.getByText(/function name must start with a letter or underscore/i)
+    ).toBeInTheDocument()
+  })
+
+  it('errors when FunctionCallCount has no call count and rejects a count below 1', () => {
+    render(<Harness />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Enter a valid call count')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('Minimum call count must be at least 1')).toBeInTheDocument()
+  })
+
+  it('adds a valid FunctionCallCount rule and shows its summary and badge', () => {
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 },
+    ])
+    expect(screen.getByText('mint >= 3 calls')).toBeInTheDocument()
+    expect(screen.getByText('Function Calls')).toBeInTheDocument()
+  })
+
+  it('populates the FunctionCallCount draft when editing and replaces it on update', () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[{ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }]}
+        onChange={onChange}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /edit rule/i }))
+    expect(screen.getByRole('combobox', { name: 'Rule type' })).toHaveValue('FunctionCallCount')
+    expect(screen.getByPlaceholderText('e.g. mint')).toHaveValue('mint')
+    expect(screen.getByPlaceholderText('e.g. 3')).toHaveValue(3)
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'burn' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /update rule/i }))
+    expect(onChange).toHaveBeenCalledWith([
+      { type: 'FunctionCallCount', function_name: 'burn', min_count: 5 },
+    ])
+    expect(screen.getByText('burn >= 5 calls')).toBeInTheDocument()
+    expect(screen.queryByText('mint >= 3 calls')).not.toBeInTheDocument()
+  })
+
+  it('warns on duplicate FunctionCallCount rules but allows the same function with a different count', () => {
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[{ type: 'FunctionCallCount', function_name: 'mint', min_count: 3 }]}
+        onChange={onChange}
+      />
+    )
+    selectType('FunctionCallCount')
+    fireEvent.change(screen.getByPlaceholderText('e.g. mint'), { target: { value: 'mint' } })
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(screen.getByText('This rule already exists')).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenLastCalledWith([
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 3 },
+      { type: 'FunctionCallCount', function_name: 'mint', min_count: 4 },
+    ])
+  })
+
   // ── Shared flows ────────────────────────────────────────────────────────────
 
   it('warns on duplicate rules and does not add them', () => {
@@ -481,5 +661,46 @@ describe('RuleBuilder', () => {
     render(<Harness initial={manyRules} />)
     expect(screen.getByTestId('rule-count-badge')).toHaveTextContent('21 rules')
     expect(screen.getByTestId('rule-count-warning')).toBeInTheDocument()
+  })
+
+  // ── Unsupported rule type preservation (issue #732) ────────────────────────
+
+  it('renders an unknown rule type as preserved-as-is instead of dropping or rewriting it', () => {
+    const unsupported = { type: 'SuccessRateThreshold', window_txs: 100, min_success_ratio: 0.95 } as unknown as AlertRule
+    render(<Harness initial={[unsupported]} />)
+    expect(screen.getByText('Unsupported rule type — preserved as-is')).toBeInTheDocument()
+    expect(screen.getByText(JSON.stringify(unsupported))).toBeInTheDocument()
+    // No editor affordance for a type the builder doesn't know how to render.
+    expect(screen.queryByRole('button', { name: /edit rule/i })).not.toBeInTheDocument()
+  })
+
+  it('round-trips an unsupported rule byte-equal while adding and removing other rules', () => {
+    // FunctionCallCount is supported since #729; use a still-unsupported core
+    // rule type (SuccessRateThreshold) as the preserved-as-is example instead.
+    const unsupported = { type: 'SuccessRateThreshold', window_txs: 100, min_success_ratio: 0.95 } as unknown as AlertRule
+    const onChange = vi.fn()
+    render(
+      <Harness
+        initial={[unsupported, { type: 'AnyTransaction' }]}
+        onChange={onChange}
+      />
+    )
+
+    // Adding a new, supported rule must not touch the unsupported entry.
+    selectType('HighFee')
+    fireEvent.change(screen.getByPlaceholderText('e.g. 100000'), { target: { value: '100000' } })
+    fireEvent.click(screen.getByRole('button', { name: /add rule/i }))
+    expect(onChange).toHaveBeenLastCalledWith([
+      unsupported,
+      { type: 'AnyTransaction' },
+      { type: 'HighFee', threshold_stroops: 100000 },
+    ])
+
+    // Removing the other supported rule must leave the unsupported entry
+    // byte-equal, not reconstructed or coerced.
+    const removeButtons = screen.getAllByRole('button', { name: /remove rule/i })
+    fireEvent.click(removeButtons[1])
+    expect(onChange).toHaveBeenLastCalledWith([unsupported, { type: 'HighFee', threshold_stroops: 100000 }])
+    expect(onChange.mock.calls.at(-1)?.[0][0]).toBe(unsupported)
   })
 })

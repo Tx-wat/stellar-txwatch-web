@@ -1,6 +1,7 @@
 import { Network, WatchedContract } from '@/types'
 import { isValidContractId } from '@/lib/stellar'
 import { getContracts, saveContract } from '@/lib/storage'
+import { parseCsv, parseCsvLine } from '@/lib/serialization'
 
 /**
  * Shared CSV contract-import implementation used by both the Contracts list
@@ -31,36 +32,7 @@ export interface CsvImportResult {
   errors: CsvRowError[]
 }
 
-/** Parses a single CSV line, supporting quoted cells and escaped quotes. */
-export function parseCsvLine(line: string): string[] {
-  const cells: string[] = []
-  let current = ''
-  let inQuotes = false
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i]
-    if (inQuotes) {
-      if (char === '"') {
-        if (line[i + 1] === '"') {
-          current += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        current += char
-      }
-    } else if (char === '"') {
-      inQuotes = true
-    } else if (char === ',') {
-      cells.push(current)
-      current = ''
-    } else {
-      current += char
-    }
-  }
-  cells.push(current)
-  return cells.map((cell) => cell.trim())
-}
+export { parseCsvLine }
 
 function isValidWebhookUrl(value: string): boolean {
   if (!value) return false
@@ -95,18 +67,15 @@ export function importContractsFromCsv(
   let imported = 0
   let skipped = 0
 
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+  const rows = parseCsv(text)
 
-  if (lines.length === 0) {
+  if (rows.length === 0) {
     return { imported: 0, skipped: 0, errors: [{ line: 0, message: 'CSV file is empty' }] }
   }
 
-  const header = parseCsvLine(lines[0]).map((cell) => cell.toLowerCase())
+  const header = rows[0].map((cell) => cell.toLowerCase())
   const hasHeader = header.includes('contract_id')
-  const dataLines = hasHeader ? lines.slice(1) : lines
+  const dataRows = hasHeader ? rows.slice(1) : rows
   const startLine = hasHeader ? 2 : 1
 
   if (hasHeader) {
@@ -125,9 +94,8 @@ export function importContractsFromCsv(
 
   const seen = new Set(existing.map((c) => contractKey(c.contract_id, c.network)))
 
-  dataLines.forEach((line, idx) => {
+  dataRows.forEach((cells, idx) => {
     const lineNumber = startLine + idx
-    const cells = parseCsvLine(line)
     const get = (column: string) => cells[colIndex(column)] ?? ''
 
     const contractId = get('contract_id')
