@@ -37,7 +37,7 @@
   "devDependencies": {
     "@next/bundle-analyzer": "^16.5.3",
     "@playwright/test": "^1.42.1",
-    "@sentry/nextjs": "^11.28.0",
+    "@sentry/nextjs": "^11.29.0",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
@@ -45,7 +45,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18",
     "@types/react-dom": "^18",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "eslint-config-prettier": "^10.2.0",
